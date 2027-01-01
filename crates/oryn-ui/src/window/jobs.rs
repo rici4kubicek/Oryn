@@ -70,6 +70,9 @@ pub(super) struct Jobs {
     pub questions: VecDeque<Asked>,
     /// The listings that go on with an answer of the user about a server.
     pub trying: Vec<(u32, Server)>,
+    /// The listing whose last answer the user wanted remembered, and the key file if it was a
+    /// passphrase.
+    pub remembers: Option<(u32, Option<PathBuf>)>,
     /// Whether they wait because the user types.
     pub typing: Typing,
     quit: Option<NodeId>,
@@ -334,6 +337,13 @@ impl Window {
             Message::Run(name) => return self.run(ui, name),
             Message::StopProgram(number) => Work::StopRun(number),
             Message::ForgetFolders => Work::ForgetFolders,
+            Message::ForgetServer => match open.path() {
+                Location::There { server, .. } => Work::ForgetServer(server.clone()),
+                Location::Here(_) => {
+                    self.jobs.tell(tr!("This folder is not on a server").into());
+                    return self.show_status(ui);
+                }
+            },
             Message::NewFolder => return self.name_new(ui, NameDialog::new_folder),
             Message::NewFile => return self.name_new(ui, NameDialog::new_file),
             Message::CopyPath(form) => return self.copy_path(ui, form),
@@ -865,8 +875,9 @@ impl Window {
             (Some(Dialog::Send(dialog)), Message::Retype) => dialog.retype(ui),
             (Some(Dialog::Save(dialog)), Message::Retype) => dialog.show(ui, None),
             (Some(Dialog::Search(dialog)), Message::Retype) => dialog.show(ui, None),
-            (Some(Dialog::Server(dialog)), Message::Retype) => dialog.show(ui, ""),
+            (Some(Dialog::Server(dialog)), Message::Retype) => dialog.retype(ui),
             (Some(Dialog::Search(dialog)), Message::Flip(flag)) => dialog.flip(ui, flag),
+            (Some(Dialog::Server(dialog)), Message::Remember) => dialog.turn_remember(ui),
             (Some(Dialog::Send(dialog)), Message::CheckCopy) => dialog.turn_check(ui),
             (Some(Dialog::Send(dialog)), Message::Browse) => {
                 self.jobs.ticket += 1;
@@ -965,6 +976,7 @@ impl Window {
             }
             Some(Dialog::Server(dialog)) => {
                 let (ticket, reply) = (dialog.ticket, dialog.reply(ui));
+                self.jobs.remembers = dialog.remembers();
                 match reply {
                     Some(reply) => self.reply(ticket, reply),
                     // There is nothing to say to a warning, so its button gives up.

@@ -633,7 +633,9 @@ pub fn is_harmless(work: &Work) -> bool {
             files.iter().all(|file| file.starts_with("/home/"))
         }
         Work::Search { .. } | Work::FindComparers | Work::Set(_) => true,
-        Work::FindOften { .. } | Work::ForgetFolders | Work::SetKeys(_) => true,
+        Work::FindOften { .. } | Work::ForgetFolders | Work::ForgetServer(_) | Work::SetKeys(_) => {
+            true
+        }
         Work::PutCommand { .. }
         | Work::DropCommand(_)
         | Work::PutSearch { .. }

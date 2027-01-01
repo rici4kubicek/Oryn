@@ -38,10 +38,10 @@ use super::tagged::tagged;
 use super::work::pace::Ways;
 use super::work::{News, Pasted, Task, Tools, Worker, why};
 use super::{
-    Archives, CheckCopies, Compare, Dates, Edit, Examine, Find, FindComparers, Held, KeepCommands,
-    KeepFiles, KeepFolders, KeepKeys, KeepPictures, KeepSearches, KeepTabs, KeepTags, Look, Newer,
-    Openers, Parts, Permit, Pin, Read, ReadHeld, Remakes, Repositories, Reread, Seals, Set, Start,
-    TrashCan, Utilities, Visit, note,
+    Archives, CheckCopies, Compare, Dates, Edit, Examine, Find, FindComparers, ForgetServer, Held,
+    KeepCommands, KeepFiles, KeepFolders, KeepKeys, KeepPictures, KeepSearches, KeepTabs, KeepTags,
+    Left, Look, Newer, Openers, Parts, Permit, Pin, Read, ReadHeld, Remakes, Repositories, Reread,
+    Seals, Set, Start, TrashCan, Utilities, Visit, note,
 };
 
 const READS: usize = 2;
@@ -59,7 +59,8 @@ pub(super) enum Answer {
         took: Duration,
         hold: Option<Hold>,
     },
-    Visited(u32, Result<Folder, Hurdle>),
+    /// The folder comes with why a password is not remembered, if the user wanted that.
+    Visited(u32, Result<(Folder, Option<String>), Hurdle>),
     Pictured(PictureTicket, Option<Image>),
     Kept,
     Read(u32, Result<Contents, String>),
@@ -203,6 +204,7 @@ pub struct Browser {
     pub(super) saved: Vec<SavedSearch>,
     pub(super) programs: Programs,
     pub visit: Option<Visit>,
+    pub forget_server: Option<ForgetServer>,
     /// The folders on servers that are being read, each with what stops it.
     calls: Vec<(u32, Arc<AtomicBool>)>,
     search: Option<Running>,
@@ -290,6 +292,7 @@ impl Browser {
             saved: Vec::new(),
             programs: Programs::default(),
             visit: None,
+            forget_server: None,
             calls: Vec::new(),
             search: None,
             settings: Settings::default(),
@@ -350,6 +353,7 @@ impl Browser {
             self.window.offer_terminal(ui, shells);
         }
         self.visit = start.visit;
+        self.forget_server = start.forget_server;
         self.show_settings(ui, start.settings);
         if let Some(look) = start.updates {
             self.look_for_newer(look);
@@ -580,6 +584,7 @@ impl Browser {
             Work::FindOften { query, most } => self.find_often(query, most),
             Work::ForgetFolders => self.forget_folders(ui),
             Work::ForgetRecent => self.forget_recent(ui),
+            Work::ForgetServer(server) => self.forget_server(server),
             Work::KeepPins(pinned) => self.keep_pins(ui, pinned),
             Work::SetKeys(changes) => self.set_keys(ui, &changes),
             Work::PutCommand { before, command } => {
@@ -1078,7 +1083,43 @@ impl Browser {
         self.calls.push((ticket, stop.clone()));
         self.outbox.start(move |_| {
             let visited = visit(&call, &stop);
-            Answer::Visited(ticket, visited.map(|folder| shown(&call.server, &folder)))
+            let visited = visited.map(|folder| {
+                let shown = shown(&call.server, &folder);
+                (shown, folder.trouble)
+            });
+            Answer::Visited(ticket, visited)
+        });
+    }
+
+    fn forget_server(&mut self, server: Server) {
+        let forget = self.forget_server.clone();
+        self.outbox.start(move |_| {
+            let left = forget.map_or(Left::default(), |forget| forget(&server));
+            Answer::Closed(match (left.keychain, left.file) {
+                (None, None) => tr!("The password for {server} is forgotten", server = server),
+                (None, Some(why)) => tr!(
+                    "Oryn has forgotten the password for {server}, but the file of an older Oryn \
+                     may still have it. {why}",
+                    server = server,
+                    why = why
+                ),
+                (Some(why), file) => {
+                    let mut words = tr!(
+                        "Oryn has forgotten the password for {server}, but could not look in the \
+                         keychain. {why}",
+                        server = server,
+                        why = why
+                    );
+                    if let Some(why) = file {
+                        words += " ";
+                        words += &tr!(
+                            "The file of an older Oryn may still have it too. {why}",
+                            why = why
+                        );
+                    }
+                    words
+                }
+            })
         });
     }
 
@@ -1093,12 +1134,18 @@ impl Browser {
     }
 
     /// Brings the window what came of [`Browser::call`].
-    fn visited(&mut self, ui: &mut Ui, ticket: u32, how: Result<Folder, Hurdle>) {
+    fn visited(&mut self, ui: &mut Ui, ticket: u32, how: Result<(Folder, Option<String>), Hurdle>) {
         self.calls.retain(|(call, _)| *call != ticket);
         match how {
             Err(Hurdle::Ask(question)) => self.window.ask_about_server(ui, ticket, question),
             Err(Hurdle::Failed(why)) => self.window.listed(ui, ticket, Err(why)),
-            Ok(folder) => self.window.listed(ui, ticket, Ok(folder)),
+            Ok((folder, trouble)) => {
+                self.window.listed(ui, ticket, Ok(folder));
+                if let Some(why) = trouble {
+                    let words = tr!("The password is not remembered. {why}", why = why);
+                    self.window.say(ui, words);
+                }
+            }
         }
     }
 

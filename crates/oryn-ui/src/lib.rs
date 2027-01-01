@@ -123,7 +123,7 @@ pub use rights::{Change, HIDDEN, READ_ONLY, Rights, RightsKind};
 pub use saved::{KnownSearch, SavedSearch};
 pub use seal::{KeyKind, Locked, Seal, Secret, Solver, Solving, Unseal};
 pub use search::{Hit, Search, Searched};
-pub use server::{Call, FarFile, FarFolder, Hurdle, Question, Reply};
+pub use server::{Call, FarFile, FarFolder, Hurdle, Keep, Question, Reply};
 pub use settings::{Comparer, Removal, Scale, Setting, Settings, SpeedLimit, ToolbarPlace};
 pub use shortcuts::{ShortcutChange, Shortcuts};
 pub use sidebar::{PlaceGroup, PlaceKind, SideGroup, SidebarPlace};

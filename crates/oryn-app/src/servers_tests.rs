@@ -4,6 +4,7 @@ use std::net::TcpListener;
 use std::process::Command;
 use std::sync::mpsc::channel;
 
+use keyring_core::{Error, mock};
 use oryn_core::services::remote::ftp::test_support::{self, FtpServer};
 use oryn_ui::Secret;
 
@@ -53,7 +54,15 @@ fn names(folder: &FarFolder) -> Vec<(&str, bool)> {
 }
 
 fn password(text: &str) -> Option<Reply> {
-    Some(Reply::Password(Secret::new(text)))
+    Some(Reply::Password {
+        password: Some(Secret::new(text)),
+        remember: false,
+    })
+}
+
+/// Oryn with an empty keychain.
+fn visit(ssh: PathBuf) -> Visit {
+    servers(ssh, Keychain::of_test(mock::Store::new().unwrap())).0
 }
 
 fn ftp(dir: &Path, tls: bool) -> (FtpServer, Server) {
@@ -87,7 +96,7 @@ fn a_password_is_asked_for_and_kept_until_oryn_quits() {
         }
         let ssh = dir.path().join("ssh");
         let visit = visit(ssh.clone());
-        let ask = |wrong| Hurdle::Ask(Question::Password { wrong });
+        let ask = asks_password;
         assert_eq!(hurdle(call(&visit, &server, "", None)), ask(false));
         let wrong = password(&test_support::wrong_password());
         assert_eq!(hurdle(call(&visit, &server, "", wrong)), ask(true));
@@ -126,7 +135,7 @@ fn another_user_or_server_does_not_get_the_password() {
         user: "somebody".into(),
         ..server
     };
-    let asked = Hurdle::Ask(Question::Password { wrong: false });
+    let asked = asks_password(false);
     assert_eq!(hurdle(call(&visit, &other, "/", None)), asked);
 }
 
@@ -208,9 +217,9 @@ fn a_password_that_never_led_in_is_sent_once() {
         };
         let (server, heard) = scripted_ftp(pass, |_| Some(String::new()));
         let visit = visit("/no/such/folder".into());
-        let asks = Hurdle::Ask(Question::Password { wrong: false });
+        let asks = asks_password(false);
         let refused = hurdle(call(&visit, &server, "/", password("oops")));
-        let wrong = Hurdle::Ask(Question::Password { wrong: true });
+        let wrong = asks_password(true);
         let known = refusal.starts_with("530") || refusal.starts_with("430");
         assert_eq!(refused == wrong, known, "{refusal}: {refused:?}");
         for _ in 0..2 {
@@ -225,37 +234,39 @@ fn a_password_that_never_led_in_is_sent_once() {
 #[test]
 fn a_late_refusal_takes_only_what_was_refused() {
     let failed = || Hurdle::Failed("The connection broke".into());
-    let wrong = || Hurdle::Ask(Question::Password { wrong: true });
-    let mut said = Said::default();
-    said.take(&password("old").unwrap());
-    let old = said.clone();
-    said.take(&password("new").unwrap());
+    let wrong = || asks_password(true);
+    let mut known = Known::default();
+    known.said.take(&password("old").unwrap());
+    let old = known.said.clone();
+    known.said.take(&password("new").unwrap());
     for hurdle in [wrong(), failed()] {
-        said.forget(&hurdle, &old);
-        assert_eq!(said.password.as_deref(), Some("new"));
+        known.drop_failed(&hurdle, &old);
+        assert_eq!(known.said.password.as_deref(), Some("new"));
     }
-    let new = said.clone();
-    said.proven = true;
-    said.forget(&failed(), &new);
-    assert!(said.password.is_some(), "it has led in before");
-    said.forget(&wrong(), &new);
-    assert_eq!(said.password, None);
+    let new = known.said.clone();
+    known.said.proven = true;
+    known.drop_failed(&failed(), &new);
+    assert!(known.said.password.is_some(), "it has led in before");
+    known.drop_failed(&wrong(), &new);
+    assert_eq!(known.said.password, None);
 
     let key = PathBuf::from("id_rsa");
     let left_out = |passphrase: Option<&str>| Reply::Passphrase {
         key: key.clone(),
         passphrase: passphrase.map(Secret::new),
+        remember: false,
     };
-    said.take(&left_out(None));
-    let old = said.clone();
-    said.take(&left_out(Some("open sesame")));
+    known.said.take(&left_out(None));
+    let old = known.said.clone();
+    known.said.take(&left_out(Some("open sesame")));
     let asks = Hurdle::Ask(Question::Passphrase {
         key: key.clone(),
         wrong: true,
+        keep: Keep::Offered,
     });
     for hurdle in [&failed(), &asks] {
-        said.forget(hurdle, &old);
-        assert!(said.passphrases[&key].is_some());
+        known.drop_failed(hurdle, &old);
+        assert!(known.said.passphrases[&key].is_some());
     }
 }
 
@@ -285,7 +296,7 @@ fn an_answer_to_one_folder_counts_for_another_that_is_on_its_way() {
 
 #[test]
 fn a_password_that_is_being_tried_is_not_sent_for_another_folder_too() {
-    let asks = |wrong| Hurdle::Ask(Question::Password { wrong });
+    let asks = asks_password;
     for (typed, right) in [("oops", false), ("right", true)] {
         let (release, wait) = channel::<()>();
         let (asked, is_asked) = channel();
@@ -340,11 +351,7 @@ fn a_password_that_is_being_tried_is_not_sent_for_another_folder_too() {
 #[test]
 fn a_login_that_panics_lets_the_others_go_on() {
     let (server, _) = scripted_ftp(right_or_530, |_| None);
-    let servers = Servers {
-        ssh: "/no/such/folder".into(),
-        known: Mutex::default(),
-        tried: Condvar::new(),
-    };
+    let servers = Servers::new("/no/such/folder".into(), Keychain::of_system());
     let known = Known {
         said: Said {
             password: Some("right".into()),
@@ -356,7 +363,7 @@ fn a_login_that_panics_lets_the_others_go_on() {
     let go = AtomicBool::new(false);
     std::thread::scope(|scope| {
         let login = scope.spawn(|| {
-            let (_, _, trial) = servers.said(&server, &go).unwrap();
+            let (_, _, _, trial) = servers.said(&server, &go).unwrap();
             assert!(trial.is_none(), "it is on trial");
         });
         assert!(login.join().is_err());
@@ -365,7 +372,7 @@ fn a_login_that_panics_lets_the_others_go_on() {
     assert!(
         servers
             .said(&server, &go)
-            .is_ok_and(|said| said.2.is_some())
+            .is_ok_and(|said| said.3.is_some())
     );
 }
 
@@ -547,11 +554,7 @@ fn a_password_that_was_not_sent_is_kept_when_the_user_gives_up() {
         let _ = stream.read_to_string(&mut heard);
         heard
     });
-    let servers = Servers {
-        ssh: "/no/such/folder".into(),
-        known: Mutex::default(),
-        tried: Condvar::new(),
-    };
+    let servers = Servers::new("/no/such/folder".into(), Keychain::of_system());
     let call = Call {
         server: server.clone(),
         path: "/a".into(),
@@ -584,6 +587,631 @@ fn a_server_that_is_not_there_says_so() {
         };
         assert!(why.contains("127.0.0.1"), "{why}");
     }
+}
+
+const REASON: &str =
+    "The keychain of the system cannot be used now, or Oryn is not allowed to use it.";
+
+fn remembered(text: &str) -> Option<Reply> {
+    Some(Reply::Password {
+        password: Some(Secret::new(text)),
+        remember: true,
+    })
+}
+
+fn asks_with(wrong: bool, keep: Keep) -> Hurdle {
+    Hurdle::Ask(Question::Password { wrong, keep })
+}
+
+/// Everything in the keychain: each item with its name.
+fn items(store: &mock::Store) -> Vec<(String, String)> {
+    let mut store = store.inner.lock().unwrap();
+    let found = store.get_mut().iter().filter_map(|item| {
+        let secret = item.inner.lock().unwrap().borrow().secret.clone()?;
+        Some((
+            item.specifiers.1.clone(),
+            String::from_utf8(secret).unwrap(),
+        ))
+    });
+    found.collect()
+}
+
+/// Has the next use of every item that is there fail.
+fn lock_up(store: &mock::Store) {
+    for item in store.inner.lock().unwrap().get_mut() {
+        item.set_error(Error::NoStorageAccess("locked".into()));
+    }
+}
+
+/// The keychain with this password for the server.
+fn with_password(store: &Arc<mock::Store>, server: &Server, password: &str) -> Keychain {
+    let keychain = Keychain::of_test(store.clone());
+    let mut kept = Secrets::default();
+    kept.password = Some(password.into());
+    let server = profile(server, &Said::default());
+    keychain.add(&server, &kept).unwrap();
+    keychain
+}
+
+fn yes() -> Option<Reply> {
+    Some(Reply::Password {
+        password: None,
+        remember: false,
+    })
+}
+
+fn until(what: &str, is_so: impl Fn() -> bool) {
+    let end = Instant::now() + Duration::from_secs(20);
+    while !is_so() {
+        assert!(Instant::now() < end, "{what}");
+        std::thread::sleep(Duration::from_millis(2));
+    }
+}
+
+/// Stops a call when the test is over, also when it fails, as the call would wait for ever.
+struct Stops<'a>(&'a AtomicBool);
+
+impl Drop for Stops<'_> {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::Relaxed);
+    }
+}
+
+fn count(heard: &Mutex<Vec<String>>, line: &str) -> usize {
+    heard.lock().unwrap().iter().filter(|l| *l == line).count()
+}
+
+#[test]
+fn a_password_is_remembered_after_it_led_in() {
+    let dir = tempfile::tempdir().unwrap();
+    let (ftp, server) = ftp(dir.path(), true);
+    test_support::trust(ftp.cert.as_ref().unwrap());
+    let store = mock::Store::new().unwrap();
+    let start = || servers(dir.path().join("ssh"), Keychain::of_test(store.clone()));
+    let (visit, _) = start();
+    assert_eq!(
+        hurdle(call(&visit, &server, "/", None)),
+        asks_password(false)
+    );
+    let wrong = test_support::wrong_password();
+    let refused = hurdle(call(&visit, &server, "/", remembered(&wrong)));
+    assert_eq!(refused, asks_password(true));
+    assert_eq!(items(&store), [], "it did not lead in");
+    // Without the tick nothing is kept.
+    let right = test_support::password();
+    assert!(call(&visit, &server, "/", password(right)).is_ok());
+    assert_eq!(items(&store), []);
+
+    let (visit, _) = start();
+    assert_eq!(
+        hurdle(call(&visit, &server, "/", None)),
+        asks_password(false)
+    );
+    let folder = call(&visit, &server, "/", remembered(right));
+    assert!(folder.is_ok_and(|folder| folder.trouble.is_none()));
+    let [(name, text)] = &items(&store)[..] else {
+        panic!("it is not one item");
+    };
+    let (user, port) = (&server.user, server.port);
+    assert_eq!(*name, format!("ftps://{user}@{}:{port}", server.host));
+    assert!(text.contains(right));
+    is_nowhere(dir.path(), right);
+
+    // After a restart nobody is asked, but another user is.
+    let (visit, forget) = start();
+    assert!(call(&visit, &server, "/", None).is_ok());
+    let other = Server {
+        user: "somebody".into(),
+        ..server.clone()
+    };
+    assert_eq!(
+        hurdle(call(&visit, &other, "/", None)),
+        asks_password(false)
+    );
+
+    assert_eq!(forget(&server), Left::default());
+    assert_eq!(items(&store), []);
+    assert_eq!(
+        hurdle(call(&visit, &server, "/", None)),
+        asks_password(false)
+    );
+}
+
+#[test]
+fn a_remembered_password_that_is_refused_is_tried_once_and_stays_until_another_leads_in() {
+    let dir = tempfile::tempdir().unwrap();
+    let (ftp, server) = ftp(dir.path(), true);
+    test_support::trust(ftp.cert.as_ref().unwrap());
+    let wrong = test_support::wrong_password();
+    let typed = password(&format!("{wrong}too"));
+    let right = test_support::password();
+    for (answer, stays) in [(remembered(right), 1), (password(right), 0)] {
+        let store = mock::Store::new().unwrap();
+        let keychain = with_password(&store, &server, &wrong);
+        let before = items(&store);
+        let (visit, _) = servers(dir.path().join("ssh"), keychain);
+        let refused = hurdle(call(&visit, &server, "/", None));
+        assert_eq!(refused, asks_with(true, Keep::Refused));
+        let asked = hurdle(call(&visit, &server, "/", None));
+        assert_eq!(asked, asks_password(false));
+        let asked = hurdle(call(&visit, &server, "/", typed.clone()));
+        assert_eq!(asked, asks_password(true), "this one the user typed");
+        assert_eq!(items(&store), before);
+        let folder = call(&visit, &server, "/", answer);
+        assert!(folder.is_ok_and(|folder| folder.trouble.is_none()));
+        let after = items(&store);
+        assert_eq!(after.len(), stays);
+        assert!(after.iter().all(|(_, text)| text.contains(right)));
+    }
+}
+
+#[test]
+fn only_a_remembered_password_that_failed_goes_when_another_one_leads_in() {
+    // Another tab says the new one while the remembered one is tried, or after that.
+    let both = || {
+        let mut known = Known {
+            kept: Some(Ok(Secrets::default())),
+            ..Known::default()
+        };
+        known.recalled.password = Some("old".into());
+        known.said.take_password("old".into(), false);
+        let old = known.said.clone();
+        known.take(&password("new").unwrap());
+        let new = known.said.clone();
+        (known, old, new)
+    };
+    let (mut known, old, new) = both();
+    known.led_in(&old);
+    known.led_in(&new);
+    assert!(!known.outdated, "the server takes both");
+
+    for failure in [Hurdle::Failed("It hung up".into()), asks_password(true)] {
+        let (mut known, old, new) = both();
+        known.drop_failed(&failure, &old);
+        assert_eq!(known.said.password.as_deref(), Some("new"));
+        known.led_in(&Said::default());
+        assert!(!known.outdated, "a key led in");
+        known.led_in(&new);
+        assert!(known.outdated);
+        known.led_in(&old);
+        assert!(!known.outdated, "it works again");
+    }
+}
+
+#[test]
+fn a_remembered_password_goes_too_when_the_server_hangs_up_at_it() {
+    let hangs_up = |password: &str| match password {
+        "old" => "421 bye".into(),
+        password => right_or_530(password),
+    };
+    let (server, heard) = scripted_ftp(hangs_up, |_| Some(String::new()));
+    let store = mock::Store::new().unwrap();
+    let keychain = with_password(&store, &server, "old");
+    let (visit, _) = servers("/no/such/folder".into(), keychain);
+    let has = asks_with(false, Keep::Has);
+    assert_eq!(hurdle(call(&visit, &server, "/", None)), has);
+    let Hurdle::Failed(_) = hurdle(call(&visit, &server, "/", yes())) else {
+        panic!("it asks");
+    };
+    assert_eq!(hurdle(call(&visit, &server, "/", None)), has);
+    assert_eq!(items(&store).len(), 1);
+    assert!(call(&visit, &server, "/", password("right")).is_ok());
+    assert_eq!(items(&store), []);
+    assert_eq!(count(&heard, "PASS old"), 1);
+}
+
+#[test]
+fn a_refused_password_goes_later_when_the_keychain_is_locked() {
+    let (server, _) = scripted_ftp(right_or_530, |_| Some(String::new()));
+    let store = mock::Store::new().unwrap();
+    let servers = Servers::new(
+        "/no/such/folder".into(),
+        with_password(&store, &server, "old"),
+    );
+    let visit = |reply| {
+        let (server, path) = (server.clone(), "/".into());
+        let call = Call {
+            server,
+            path,
+            reply,
+        };
+        servers.visit(&call, &AtomicBool::new(false))
+    };
+    assert_eq!(hurdle(visit(None)), asks_with(false, Keep::Has));
+    assert_eq!(hurdle(visit(yes())), asks_with(true, Keep::Refused));
+    lock_up(&store);
+    assert!(visit(password("right")).is_ok_and(|folder| folder.trouble.is_none()));
+    // The system may ask the user each time, so this waits for the next login.
+    assert!(visit(None).is_ok());
+    assert_eq!(items(&store).len(), 1);
+    drop(servers.known().get_mut(&server).unwrap().idle.take());
+    assert!(visit(None).is_ok());
+    assert_eq!(items(&store), []);
+}
+
+#[test]
+fn a_remembered_password_that_was_used_asks_again_after_a_new_key() {
+    let mut kept = Secrets::default();
+    kept.password = Some("old".into());
+    let mut known = Known {
+        kept: Some(Ok(kept)),
+        ..Known::default()
+    };
+    let nothing = Said::default();
+    assert_eq!(known.use_kept(&nothing, false, None, false), None);
+    let tried = known.said.clone();
+    known.led_in(&tried);
+    known.take(&Reply::Trust("SHA256:abc".into()));
+    assert_eq!(known.said.password, None);
+    let asked = known.use_kept(&nothing, false, None, false);
+    assert_eq!(asked, Some(Keep::Has));
+    // Another way in says nothing about this one.
+    known.led_in(&nothing);
+    let asked = known.use_kept(&nothing, false, None, false);
+    assert_eq!(asked, Some(Keep::Has));
+}
+
+#[test]
+fn a_remembered_password_that_still_works_stays_without_the_tick() {
+    let (server, _) = scripted_ftp(right_or_530, |_| Some(String::new()));
+    let store = mock::Store::new().unwrap();
+    let keychain = with_password(&store, &server, "right");
+    let before = items(&store);
+    let (visit, _) = servers("/no/such/folder".into(), keychain);
+    let asked = hurdle(call(&visit, &server, "/", None));
+    assert_eq!(asked, asks_with(false, Keep::Has));
+    assert!(call(&visit, &server, "/", yes()).is_ok());
+    assert!(call(&visit, &server, "/b", None).is_ok());
+    assert_eq!(items(&store), before);
+}
+
+#[test]
+fn a_remembered_password_asks_first_after_a_new_key_and_a_login_that_broke_off() {
+    let mut kept = Secrets::default();
+    kept.password = Some("old".into());
+    let mut known = Known {
+        kept: Some(Ok(kept)),
+        ..Known::default()
+    };
+    let nothing = Said::default();
+    known.take(&Reply::Trust("SHA256:abc".into()));
+    // Also when the user does not answer and opens the folder again.
+    for _ in 0..2 {
+        let asked = known.use_kept(&nothing, false, None, false);
+        assert_eq!(asked, Some(Keep::Has));
+    }
+    known.hesitates = false;
+    assert_eq!(known.use_kept(&nothing, false, None, false), None);
+    let tried = known.said.clone();
+    assert_eq!(tried.password.as_deref(), Some("old"));
+    known.drop_failed(&Hurdle::Failed("It broke off".into()), &tried);
+    assert_eq!(known.said.password, None);
+    let asked = known.use_kept(&nothing, false, None, false);
+    assert_eq!(asked, Some(Keep::Has));
+    known.take(&yes().unwrap());
+    assert_eq!(known.said.password.as_deref(), Some("old"));
+}
+
+#[test]
+fn a_connection_from_before_the_server_was_forgotten_is_not_kept() {
+    let (release, wait) = channel::<()>();
+    let (asked, is_asked) = channel();
+    let (wait, asked) = (Mutex::new(wait), Mutex::new(asked));
+    // The login waits, and later the folder /slow.
+    let holds = Arc::new(move || {
+        asked.lock().unwrap().send(()).unwrap();
+        // The test may have failed.
+        let _ = wait.lock().unwrap().recv();
+    });
+    let listing = holds.clone();
+    let pass = move |password: &str| {
+        if password == "right" {
+            holds();
+        }
+        right_or_530(password)
+    };
+    let slow = Arc::new(AtomicBool::new(false));
+    let is_slow = slow.clone();
+    let list = move |_: &str| {
+        if is_slow.load(Ordering::Relaxed) {
+            listing();
+        }
+        Some(String::new())
+    };
+    let (server, _) = scripted_ftp(pass, list);
+    let store = mock::Store::new().unwrap();
+    let (visit, forget) = servers("/no/such/folder".into(), Keychain::of_test(store.clone()));
+    let visits = |reply| {
+        let (visit, server) = (visit.clone(), server.clone());
+        std::thread::spawn(move || call(&visit, &server, "/", reply).is_ok())
+    };
+    let asks = || {
+        let asked = hurdle(call(&visit, &server, "/", None));
+        assert_eq!(asked, asks_password(false));
+    };
+    let login = visits(remembered("right"));
+    is_asked.recv().unwrap();
+    assert_eq!(forget(&server), Left::default());
+    release.send(()).unwrap();
+    assert!(login.join().unwrap());
+    assert_eq!(items(&store), []);
+    asks();
+
+    let login = visits(remembered("right"));
+    is_asked.recv().unwrap();
+    release.send(()).unwrap();
+    assert!(login.join().unwrap());
+    slow.store(true, Ordering::Relaxed);
+    let reading = visits(None);
+    is_asked.recv().unwrap();
+    assert_eq!(forget(&server), Left::default());
+    slow.store(false, Ordering::Relaxed);
+    release.send(()).unwrap();
+    assert!(reading.join().unwrap());
+    asks();
+}
+
+#[test]
+fn nothing_of_a_server_that_was_forgotten_comes_back() {
+    let (server, _) = scripted_ftp(right_or_530, |_| Some(String::new()));
+    let store = mock::Store::new().unwrap();
+    let servers = Servers::new(
+        "/no/such/folder".into(),
+        with_password(&store, &server, "right"),
+    );
+    let stop = AtomicBool::new(false);
+    let visit = |reply, stop: &AtomicBool| {
+        let (server, path) = (server.clone(), "/".into());
+        servers.visit(
+            &Call {
+                server,
+                path,
+                reply,
+            },
+            stop,
+        )
+    };
+    // The one that was read and waits for a yes.
+    let asked = hurdle(visit(None, &stop));
+    assert_eq!(asked, asks_with(false, Keep::Has));
+    let trust = Reply::Trust("SHA256:abc".into());
+    servers.known().get_mut(&server).unwrap().take(&trust);
+    assert_eq!(servers.forget(&server), Left::default());
+    assert!(!servers.known()[&server].hesitates);
+    servers.known().get_mut(&server).unwrap().said.trusts = None;
+    assert_eq!(hurdle(visit(yes(), &stop)), asks_password(false));
+
+    // The one that led in and waits for the keychain.
+    give_up_at_the_keychain(&servers, &server);
+    assert_eq!(servers.forget(&server), Left::default());
+    assert!(visit(password("right"), &stop).is_ok());
+    assert_eq!(items(&store), []);
+}
+
+/// Logs in with a password to be remembered, and gives up while the keychain asks the user.
+fn give_up_at_the_keychain(servers: &Servers, server: &Server) {
+    let call = Call {
+        server: server.clone(),
+        path: "/".into(),
+        reply: remembered("right"),
+    };
+    let busy = servers.keychain(&AtomicBool::new(false)).ok().unwrap();
+    let stop = AtomicBool::new(false);
+    std::thread::scope(|scope| {
+        let _stops = Stops(&stop);
+        let waits = scope.spawn(|| servers.visit(&call, &stop));
+        let led_in = || {
+            let known = servers.known();
+            known.get(server).is_some_and(|known| known.logins > 0)
+        };
+        until("nobody got in", led_in);
+        assert!(!waits.is_finished());
+        stop.store(true, Ordering::Relaxed);
+        assert_eq!(hurdle(waits.join().unwrap()), nobody_waits());
+    });
+    drop(busy);
+}
+
+#[test]
+fn a_password_is_still_remembered_when_the_user_gave_up_while_the_keychain_was_busy() {
+    let (server, _) = scripted_ftp(right_or_530, |_| Some(String::new()));
+    let store = mock::Store::new().unwrap();
+    let keychain = Keychain::of_test(store.clone());
+    let servers = Servers::new("/no/such/folder".into(), keychain);
+    give_up_at_the_keychain(&servers, &server);
+    assert_eq!(items(&store), []);
+    let next = Call {
+        server,
+        path: "/b".into(),
+        reply: None,
+    };
+    assert!(servers.visit(&next, &AtomicBool::new(false)).is_ok());
+    assert!(items(&store)[0].1.contains("right"));
+}
+
+#[test]
+fn an_older_password_is_not_offered_after_a_newer_one_was_saved() {
+    let (server, _) = scripted_ftp(right_or_530, |_| Some(String::new()));
+    let store = mock::Store::new().unwrap();
+    let servers = Servers::new(
+        "/no/such/folder".into(),
+        with_password(&store, &server, "old"),
+    );
+    let stop = AtomicBool::new(false);
+    let mut call = Call {
+        server: server.clone(),
+        path: "/".into(),
+        reply: None,
+    };
+    let asked = hurdle(servers.visit(&call, &stop));
+    assert_eq!(asked, asks_with(false, Keep::Has));
+    call.reply = remembered("right");
+    assert!(servers.visit(&call, &stop).is_ok());
+    assert!(items(&store)[0].1.contains("right"));
+    // The server takes another one from now on.
+    let mut known = servers.known();
+    let known = known.get_mut(&server).unwrap();
+    let tried = known.said.clone();
+    known.drop_failed(&asks_password(true), &tried);
+    let asked = known.use_kept(&tried, true, None, true);
+    assert_eq!(asked, Some(Keep::Offered));
+}
+
+#[test]
+fn a_keychain_that_another_folder_has_just_asked_is_not_asked_again() {
+    let (server, _) = scripted_ftp(right_or_530, |_| Some(String::new()));
+    let store = mock::Store::new().unwrap();
+    let servers = Servers::new(
+        "/no/such/folder".into(),
+        with_password(&store, &server, "right"),
+    );
+    let refused = Known {
+        kept: Some(Err(REASON.into())),
+        looks: 1,
+        ..Known::default()
+    };
+    servers.known().insert(server.clone(), refused);
+    let answer = |looks| {
+        let stop = AtomicBool::new(false);
+        let asks = asks_password(false);
+        servers.answer(&server, asks, &Said::default(), looks, &stop)
+    };
+    // This one began before the other one asked.
+    let keep = Keep::Cannot(REASON.into());
+    assert_eq!(answer(0).unwrap_err(), asks_with(false, keep));
+    // The next one may ask.
+    assert_eq!(answer(1).unwrap_err(), asks_with(false, Keep::Has));
+    // Nobody asks it once the user has answered for another folder.
+    let answered = password("right").unwrap();
+    servers.known().get_mut(&server).unwrap().take(&answered);
+    let stop = AtomicBool::new(true);
+    let asks = asks_password(false);
+    let answer = servers.answer(&server, asks, &Said::default(), 1, &stop);
+    assert_eq!(answer, Ok(()));
+}
+
+#[test]
+fn a_remembered_password_goes_out_unencrypted_only_after_a_yes() {
+    let (server, heard) = scripted_ftp(right_or_530, |_| Some(String::new()));
+    let store = mock::Store::new().unwrap();
+    let start = || servers("/no/such/folder".into(), Keychain::of_test(store.clone())).0;
+    assert!(call(&start(), &server, "/", remembered("right")).is_ok());
+    assert_eq!(count(&heard, "PASS right"), 1);
+
+    let visit = start();
+    for _ in 0..2 {
+        let asked = hurdle(call(&visit, &server, "/", None));
+        assert_eq!(asked, asks_with(false, Keep::Has));
+    }
+    let wrong = hurdle(call(&visit, &server, "/", password("oops")));
+    assert_eq!(wrong, asks_with(true, Keep::Has));
+    assert_eq!(count(&heard, "PASS right"), 1, "nobody said yes");
+    assert!(call(&visit, &server, "/", yes()).is_ok());
+    assert!(call(&visit, &server, "/b", None).is_ok());
+    assert_eq!(count(&heard, "PASS right"), 2);
+}
+
+#[test]
+fn without_a_keychain_a_password_is_kept_until_oryn_quits() {
+    let (server, _) = scripted_ftp(right_or_530, |_| Some(String::new()));
+    // In a test that is one that refuses everything.
+    let (visit, _) = servers("/no/such/folder".into(), Keychain::of_system());
+    let cannot = || Keep::Cannot(REASON.into());
+    let asked = hurdle(call(&visit, &server, "/", None));
+    assert_eq!(asked, asks_with(false, cannot()));
+    let asked = hurdle(call(&visit, &server, "/", password("oops")));
+    assert_eq!(asked, asks_with(true, cannot()));
+    assert!(call(&visit, &server, "/", password("right")).is_ok());
+    assert!(call(&visit, &server, "/b", None).is_ok());
+}
+
+#[test]
+fn a_keychain_that_is_locked_when_a_password_is_saved_says_so() {
+    let (server, _) = scripted_ftp(right_or_530, |_| Some(String::new()));
+    let store = mock::Store::new().unwrap();
+    let (visit, forget) = servers("/no/such/folder".into(), Keychain::of_test(store.clone()));
+    assert_eq!(
+        hurdle(call(&visit, &server, "/", None)),
+        asks_password(false)
+    );
+    lock_up(&store);
+    let folder = call(&visit, &server, "/", remembered("right"));
+    let folder = folder.unwrap_or_else(|why| panic!("{why:?}"));
+    assert_eq!(folder.trouble.as_deref(), Some(REASON));
+    assert_eq!(items(&store), []);
+    // It is said once, and the password still counts.
+    let folder = call(&visit, &server, "/b", None);
+    assert!(folder.is_ok_and(|folder| folder.trouble.is_none()));
+
+    lock_up(&store);
+    let left = Left {
+        keychain: Some(REASON.into()),
+        file: None,
+    };
+    assert_eq!(forget(&server), left);
+    // Oryn itself has forgotten it, though.
+    assert_eq!(
+        hurdle(call(&visit, &server, "/", None)),
+        asks_password(false)
+    );
+}
+
+#[test]
+fn nobody_waits_for_a_keychain_that_asks_the_user() {
+    let (server, heard) = scripted_ftp(right_or_530, |_| Some(String::new()));
+    let keychain = Keychain::of_test(mock::Store::new().unwrap());
+    let servers = Servers::new("/no/such/folder".into(), keychain);
+    // The system shows its dialog for another server.
+    let busy = servers.keychain(&AtomicBool::new(false)).ok().unwrap();
+    let stop = AtomicBool::new(false);
+    let asks = Call {
+        server: server.clone(),
+        path: "/".into(),
+        reply: None,
+    };
+    let other = Server {
+        user: "other".into(),
+        ..server.clone()
+    };
+    let answers = Call {
+        server: other,
+        path: "/".into(),
+        reply: password("right"),
+    };
+    std::thread::scope(|scope| {
+        let _stops = Stops(&stop);
+        let waits = scope.spawn(|| servers.visit(&asks, &stop));
+        until("nothing asks the server", || count(&heard, "PASS ") > 0);
+        // What needs no keychain goes on.
+        assert!(servers.visit(&answers, &AtomicBool::new(false)).is_ok());
+        assert!(!waits.is_finished());
+        stop.store(true, Ordering::Relaxed);
+        assert_eq!(hurdle(waits.join().unwrap()), nobody_waits());
+    });
+    drop(busy);
+}
+
+#[test]
+fn a_question_that_comes_back_goes_to_the_user() {
+    let mut known = Known::default();
+    known.take(&password("right").unwrap());
+    let tried = known.said.clone();
+    let asks = |known: &mut Known, tried: &Said| known.use_kept(tried, false, None, false);
+    assert_eq!(asks(&mut known, &tried), Some(Keep::Offered));
+    // Another folder may have a newer answer.
+    assert_eq!(asks(&mut known, &Said::default()), None);
+}
+
+#[test]
+fn what_the_user_says_meanwhile_is_not_remembered_before_it_led_in() {
+    let mut said = Said::default();
+    said.take(&remembered("old").unwrap());
+    let old = said.clone();
+    said.take(&remembered("new").unwrap());
+    assert!(said.led_in(&old).is_empty());
+    let new = said.clone();
+    assert_eq!(said.led_in(&new).password.as_deref(), Some("new"));
+    assert!(said.led_in(&new).is_empty(), "it is remembered once");
 }
 
 /// The test of a real SSH server runs in a process of its own, as libssh2 finds the agent of the
@@ -689,6 +1317,7 @@ mod ssh {
     #[ignore = "a_real_ssh_server_is_looked_at runs it"]
     fn alone() {
         assert!(std::env::var_os(ALONE).is_some(), "not with the real agent");
+        old_passwords_move_at_the_start();
         let root = tempfile::tempdir().unwrap();
         let dir = std::fs::canonicalize(root.path()).unwrap();
         let Some((sshd, profile)) = start_sshd(&dir) else {
@@ -741,7 +1370,8 @@ mod ssh {
         }
         let ask = |wrong| {
             let key = key.clone();
-            Hurdle::Ask(Question::Passphrase { key, wrong })
+            let keep = Keep::Offered;
+            Hurdle::Ask(Question::Passphrase { key, wrong, keep })
         };
         assert_eq!(
             hurdle(call(&visit, &server, served, Some(trust))),
@@ -750,7 +1380,11 @@ mod ssh {
         assert!(known_hosts.is_file());
         let passphrase = |text: Option<&str>| {
             let (key, passphrase) = (key.clone(), text.map(Secret::new));
-            Some(Reply::Passphrase { key, passphrase })
+            Some(Reply::Passphrase {
+                key,
+                passphrase,
+                remember: false,
+            })
         };
         let wrong = passphrase(Some("sesame"));
         assert_eq!(hurdle(call(&visit, &server, served, wrong)), ask(true));
@@ -777,6 +1411,47 @@ mod ssh {
             };
             assert!(why.contains(words) && !why.contains('['), "{why}");
         }
+
+        // One that is remembered opens the key after a restart, and only when the key of the server
+        // is trusted.
+        let store = mock::Store::new().unwrap();
+        let start = || servers(ssh.clone(), Keychain::of_test(store.clone()));
+        let keeps = Some(Reply::Passphrase {
+            key: key.clone(),
+            passphrase: Some(Secret::new("open sesame")),
+            remember: true,
+        });
+        assert!(call(&start().0, &server, served, keeps).is_ok());
+        let kept = items(&store);
+        assert!(kept.len() == 1 && kept[0].1.contains("open sesame"));
+        let (again, forget) = start();
+        assert!(call(&again, &server, served, None).is_ok());
+        lock_up(&store);
+        let hosts = std::fs::read(&known_hosts).unwrap();
+        std::fs::remove_file(&known_hosts).unwrap();
+        let Hurdle::Ask(Question::NewKey { .. }) = hurdle(call(&start().0, &server, served, None))
+        else {
+            panic!("the key is not asked about");
+        };
+        assert!(
+            store.inner.lock().unwrap().get_mut()[0]
+                .inner
+                .lock()
+                .unwrap()
+                .borrow()
+                .error
+                .is_some(),
+            "the keychain was read before the server was known"
+        );
+        std::fs::write(&known_hosts, hosts).unwrap();
+        let locked = Left {
+            keychain: Some(REASON.into()),
+            file: None,
+        };
+        assert_eq!(forget(&server), locked, "it was locked until now");
+        assert_eq!(forget(&server), Left::default());
+        assert!(items(&store).is_empty());
+        assert_eq!(hurdle(call(&again, &server, served, None)), ask(false));
 
         way.cut();
         // The passphrase is still known, so nothing is asked again.
@@ -823,14 +1498,40 @@ mod ssh {
         };
         std::fs::remove_file(&key).unwrap();
         let trust = Some(Reply::Trust(fingerprint(&host)));
-        let asks = Hurdle::Ask(Question::Password { wrong: false });
-        assert_eq!(hurdle(call(&visit, &server, "", trust)), asks);
+        let asks = asks_password(false);
+        let sent = || {
+            let log = std::fs::read_to_string(strict.join("sshd.log")).unwrap();
+            log.matches("Failed password").count()
+        };
+        assert_eq!(hurdle(call(&visit, &server, "", trust.clone())), asks);
         hurdle(call(&visit, &server, "", password("oops")));
         for _ in 0..2 {
             assert_eq!(hurdle(call(&visit, &server, "", None)), asks);
         }
-        let log = std::fs::read_to_string(strict.join("sshd.log")).unwrap();
-        assert_eq!(log.matches("Failed password").count(), 1, "{log}");
+        assert_eq!(sent(), 1);
+
+        // A remembered one does not go to a server whose key is new by itself. After the server
+        // hung up it waits for a yes too.
+        let hosts = std::fs::read(&known_hosts).unwrap();
+        std::fs::remove_file(&known_hosts).unwrap();
+        let store = mock::Store::new().unwrap();
+        let (again, _) = servers(ssh.clone(), with_password(&store, &server, "oops"));
+        let has = asks_with(false, Keep::Has);
+        assert_eq!(hurdle(call(&again, &server, "", trust)), has);
+        assert_eq!(hurdle(call(&again, &server, "", None)), has);
+        assert_eq!(sent(), 1);
+        let Hurdle::Failed(_) = hurdle(call(&again, &server, "", yes())) else {
+            panic!("it does not hang up");
+        };
+        assert_eq!(hurdle(call(&again, &server, "", None)), has);
+        assert_eq!(sent(), 2);
+        // By now the key is known.
+        let (again, _) = servers(ssh.clone(), Keychain::of_test(store.clone()));
+        let Hurdle::Failed(_) = hurdle(call(&again, &server, "", None)) else {
+            panic!("it asks");
+        };
+        assert_eq!(sent(), 3);
+        std::fs::write(&known_hosts, hosts).unwrap();
 
         // This one takes a password only as the answer to a question.
         let asking = dir.join("asking");
@@ -841,12 +1542,28 @@ mod ssh {
         let server = Server { port, ..server };
         let trust = Some(Reply::Trust(fingerprint(&host)));
         assert_eq!(hurdle(call(&visit, &server, "", trust)), asks);
-        let wrong = Hurdle::Ask(Question::Password { wrong: true });
+        let wrong = asks_password(true);
         let refused = hurdle(call(&visit, &server, "", password("oops")));
         let log = std::fs::read_to_string(asking.join("sshd.log")).unwrap();
         assert_eq!(refused, wrong, "{log}");
         assert!(log.contains("Failed keyboard-interactive"), "{log}");
         assert_eq!(hurdle(call(&visit, &server, "", None)), asks);
+    }
+
+    fn old_passwords_move_at_the_start() {
+        let data = PathBuf::from(std::env::var_os("ORYN_DATA_DIR").unwrap());
+        std::fs::create_dir_all(&data).unwrap();
+        let old = r#"[{"id": "1", "name": "box", "protocol": "Sftp", "host": "box.example",
+            "port": 22, "username": "me", "auth_type": "Password", "password": "hunter2"}]"#;
+        let file = data.join("remote_profiles.json");
+        std::fs::write(&file, old).unwrap();
+        let store = mock::Store::new().unwrap();
+        let _servers = servers("/no/such/folder".into(), Keychain::of_test(store.clone()));
+        until("it does not move", || {
+            let text = std::fs::read_to_string(&file).unwrap_or_default();
+            text.contains("box.example") && !text.contains("hunter2")
+        });
+        assert!(items(&store)[0].1.contains("hunter2"));
     }
 
     fn free_port() -> u16 {

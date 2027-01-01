@@ -9,7 +9,7 @@ use oryn_words::later;
 use crate::date::Moment;
 use crate::folder::Place;
 use crate::format::items;
-use crate::location::Location;
+use crate::location::{Location, Server};
 use crate::pack::Packing;
 use crate::programs::{OwnCommand, RunAt};
 use crate::remake::Remake;
@@ -141,6 +141,8 @@ pub enum Work {
     },
     ForgetFolders,
     ForgetRecent,
+    /// Forget the password for this server, and the passphrases of keys for it.
+    ForgetServer(Server),
     KeepPins([Vec<String>; 2]),
     /// Keep these changes of the shortcuts, each with its keys or with none for
     /// the usual ones. The answer goes to [`Window::set_shortcuts`].
@@ -380,6 +382,7 @@ impl Work {
             | Work::FindOften { .. }
             | Work::ForgetFolders
             | Work::ForgetRecent
+            | Work::ForgetServer(_)
             | Work::KeepPins(_)
             | Work::SetKeys(_)
             | Work::PutCommand { .. }

@@ -88,6 +88,7 @@ impl Window {
             Message::ToggleHidden => !results,
             Message::AskFacts(_) => self.pane.files.has_titles(),
             Message::ToggleOwnView => open.is_folder() && open.is_here(),
+            Message::ForgetServer => open.is_far(),
             Message::NewTab => !open.root().is_nowhere(),
             Message::ReopenTab => !self.pane.closed.is_empty(),
             Message::OnTab(index, act) => self.can_on_tab(*index, *act),

@@ -3,10 +3,10 @@
 
 use std::time::Duration;
 
-use organza::{Role, point, size};
+use organza::{AccessValue, Event, Role, point, size};
 use oryn_ui::{
-    Folder, GitState, Job, ListRequest, Location, Mode, OtherPane, OwnCommand, Place, Protocol,
-    Question, Reply, Secret, Server, Work,
+    Folder, GitState, Job, Keep, ListRequest, Location, Mode, OtherPane, OwnCommand, Place,
+    Protocol, Question, Reply, Secret, Server, Work,
 };
 
 use crate::closed::press;
@@ -97,6 +97,32 @@ fn visit_again(stage: &mut Stage) {
     let mut tree = stage.ui.access_tree();
     tree.retain(|n| n.parent == Some(path) && n.label == "home");
     stage.click_at(tree.pop().expect("the folder").bounds.center());
+}
+
+const REFUSED: &str = "The server refused the password that Oryn remembered.";
+
+const REMEMBER: &str = "Remember the password in the keychain";
+
+fn ticked(stage: &Stage) -> bool {
+    let tick = stage.node(Role::CheckBox, REMEMBER).expect("the tick");
+    tick.value == AccessValue::Toggled(true)
+}
+
+fn turn_tick(stage: &mut Stage) {
+    let tick = stage.node(Role::CheckBox, REMEMBER).expect("the tick");
+    stage.click_at(tick.bounds.center());
+}
+
+const fn asks(wrong: bool) -> Question {
+    let keep = Keep::Offered;
+    Question::Password { wrong, keep }
+}
+
+fn hunter2(remember: bool) -> Reply {
+    Reply::Password {
+        password: Some(Secret::new("hunter2")),
+        remember,
+    }
 }
 
 fn ask(stage: &mut Stage, protocol: &str, question: Question) -> u32 {
@@ -316,7 +342,7 @@ fn escape_and_cancel_give_up_at_once() {
         assert!(!stage.has_text("Opening sftp://me@box/home…"));
         // The answer comes later, and so does a question.
         answer(&mut stage, ticket, Ok(far_folder("/home")));
-        let question = Question::Password { wrong: false };
+        let question = asks(false);
         let window = &mut stage.window;
         window.ask_about_server(&mut stage.ui, ticket, question);
         stage.settle();
@@ -403,7 +429,7 @@ fn an_address_over_results_can_be_changed_or_left() {
         kind: "ssh-ed25519".into(),
         fingerprint: "SHA256:abc".into(),
     };
-    let password = Question::Password { wrong: false };
+    let password = asks(false);
     let warning = Question::BadKey("The known key is in line 3.".into());
     for (question, way) in [
         (password.clone(), "Cancel"),
@@ -625,7 +651,7 @@ fn there_is_no_way_past_a_wrong_key() {
 #[test]
 fn a_password_is_asked_for_and_not_shown() {
     let mut stage = Stage::new(Mode::List);
-    let ticket = ask(&mut stage, "sftp", Question::Password { wrong: false });
+    let ticket = ask(&mut stage, "sftp", asks(false));
     assert!(stage.has_text("Password for me"));
     assert!(!stage.has_text("Wrong password"));
     assert!(stage.button("Log in").disabled);
@@ -638,16 +664,17 @@ fn a_password_is_asked_for_and_not_shown() {
     assert!(!tree.contains("hunter2"));
     stage.key("enter");
     let request = call(&mut stage);
-    let reply = Reply::Password(Secret::new("hunter2"));
+    let reply = hunter2(false);
     assert_eq!(request.reply, Some(reply));
     assert!(!format!("{request:?}").contains("hunter2"));
     assert!(!all_text(&stage).contains("hunter2"));
 
-    let wrong = Question::Password { wrong: true };
+    let wrong = asks(true);
     let window = &mut stage.window;
     window.ask_about_server(&mut stage.ui, ticket, wrong);
     stage.settle();
     assert!(stage.has_text("Wrong password"));
+    assert!(!stage.has_text(REFUSED));
     let named = "Wrong password. Password for me sftp://me@box";
     assert!(stage.node(Role::Dialog, named).is_some());
     stage.key("escape");
@@ -658,7 +685,7 @@ fn a_password_is_asked_for_and_not_shown() {
 #[test]
 fn a_password_goes_out_unencrypted_only_after_a_yes() {
     let mut stage = Stage::new(Mode::List);
-    ask(&mut stage, "ftp", Question::Password { wrong: false });
+    ask(&mut stage, "ftp", asks(false));
     assert!(all_text(&stage).contains("The password is not encrypted."));
     stage.type_text("hunter2");
     assert!(stage.calls.is_empty());
@@ -666,8 +693,235 @@ fn a_password_goes_out_unencrypted_only_after_a_yes() {
     assert!(call(&mut stage).reply.is_some());
 
     let mut stage = Stage::new(Mode::List);
-    ask(&mut stage, "ftps", Question::Password { wrong: false });
+    ask(&mut stage, "ftps", asks(false));
     assert!(!all_text(&stage).contains("not encrypted"));
+}
+
+#[test]
+fn a_password_is_remembered_only_with_the_tick() {
+    let mut stage = Stage::new(Mode::List);
+    let ticket = ask(&mut stage, "sftp", asks(false));
+    assert!(!ticked(&stage));
+    assert!(stage.has_text("Otherwise Oryn forgets it when it quits."));
+    stage.type_text("hunter2");
+    turn_tick(&mut stage);
+    assert!(ticked(&stage));
+    turn_tick(&mut stage);
+    assert!(!ticked(&stage));
+    turn_tick(&mut stage);
+    stage.click("Log in");
+    assert_eq!(call(&mut stage).reply, Some(hunter2(true)));
+
+    // The same login asks again, and another one from the start.
+    let again = |stage: &mut Stage, question| {
+        let window = &mut stage.window;
+        window.ask_about_server(&mut stage.ui, ticket, question);
+        stage.settle();
+    };
+    again(&mut stage, asks(true));
+    assert!(ticked(&stage) && stage.has_text("Wrong password"));
+    turn_tick(&mut stage);
+    assert!(!ticked(&stage) && stage.has_text("Wrong password"));
+    turn_tick(&mut stage);
+    let password = stage.node(Role::PasswordField, "Password").expect("it");
+    stage.click_at(password.bounds.center());
+    stage.type_text("hunter2");
+    assert!(!stage.has_text("Wrong password"));
+    stage.key("enter");
+    assert_eq!(call(&mut stage).reply, Some(hunter2(true)));
+    again(&mut stage, asks(false));
+    assert!(!ticked(&stage));
+    stage.key("escape");
+    ask(&mut stage, "sftp", asks(true));
+    assert!(!ticked(&stage));
+}
+
+#[test]
+fn the_tick_is_for_the_same_secret_only() {
+    let passphrase = |key: &str| Question::Passphrase {
+        key: key.into(),
+        wrong: true,
+        keep: Keep::Offered,
+    };
+    let has_tick = |stage: &Stage| {
+        let mut tree = stage.ui.access_tree().into_iter();
+        let tick = tree.find(|node| node.role == Role::CheckBox);
+        tick.expect("the tick").value == AccessValue::Toggled(true)
+    };
+    let all = [asks(true), passphrase("id_rsa"), passphrase("id_ed25519")];
+    for first in &all {
+        for next in &all {
+            let mut stage = Stage::new(Mode::List);
+            let ticket = ask(&mut stage, "sftp", first.clone());
+            stage.type_text("hunter2");
+            let tree = stage.ui.access_tree();
+            let tick = tree.iter().find(|node| node.role == Role::CheckBox);
+            stage.click_at(tick.expect("the tick").bounds.center());
+            let go = match first {
+                Question::Password { .. } => "Log in",
+                _ => "Open the key",
+            };
+            stage.click(go);
+            call(&mut stage);
+            let window = &mut stage.window;
+            window.ask_about_server(&mut stage.ui, ticket, next.clone());
+            stage.settle();
+            assert_eq!(has_tick(&stage), first == next, "{first:?} {next:?}");
+        }
+    }
+}
+
+#[test]
+fn a_remembered_password_that_was_refused_is_called_so() {
+    let refused = Question::Password {
+        wrong: true,
+        keep: Keep::Refused,
+    };
+    let mut stage = Stage::new(Mode::List);
+    ask(&mut stage, "sftp", refused);
+    assert!(stage.has_text("Wrong password") && stage.has_text(REFUSED));
+    assert!(!ticked(&stage));
+    assert!(stage.button("Log in").disabled);
+
+    let refused = Question::Passphrase {
+        key: "/home/me/.ssh/id_rsa".into(),
+        wrong: true,
+        keep: Keep::Refused,
+    };
+    let mut stage = Stage::new(Mode::List);
+    ask(&mut stage, "sftp", refused);
+    assert!(stage.has_text("The passphrase that Oryn remembered does not open the key."));
+}
+
+#[test]
+fn a_question_fits_into_a_small_window() {
+    let passphrase = Question::Passphrase {
+        key: "/home/me/.ssh/id_rsa".into(),
+        wrong: false,
+        keep: Keep::Offered,
+    };
+    let bottom = "Otherwise Oryn forgets it when it quits.";
+    for (protocol, question, label, go) in [
+        ("ftp", asks(true), "Password", "Send unencrypted"),
+        ("sftp", passphrase, "Passphrase", "Go on without it"),
+    ] {
+        for zoom in [1., 1.25, 1.5] {
+            let mut stage = Stage::new(Mode::List);
+            stage.ui.set_zoom(zoom);
+            stage.ui.set_window(size(640., 420.), 2.);
+            stage.settle();
+            assert!((stage.ui.viewport().h * zoom - 420.).abs() < 1.);
+            ask(&mut stage, protocol, question.clone());
+            let buttons = stage.button(go).bounds.y;
+            assert!(buttons < stage.ui.viewport().h);
+            let field = stage.node(Role::PasswordField, label).expect("it");
+            assert_eq!(stage.ui.focused(), Some(field.id));
+            assert!(field.bounds.y >= 0. && field.bounds.bottom() <= buttons);
+            // The tick comes into view with Tab, and the rest with the wheel.
+            stage.key("tab");
+            let tick = stage.node(Role::CheckBox, focused(&stage).as_str());
+            let tick = tick.expect("the tick").bounds;
+            assert!(tick.y >= 0. && tick.bottom() <= buttons, "{zoom}");
+            stage.ui.dispatch(Event::Scroll {
+                pos: tick.center(),
+                delta: point(0., 1000.),
+            });
+            stage.settle();
+            let mut text = stage.ui.access_tree().into_iter();
+            let text = text.rfind(|node| node.label == bottom);
+            let text = text.expect("the last words").bounds;
+            assert!(text.bottom() <= buttons, "{label} {zoom}: {text:?}");
+        }
+    }
+}
+
+#[test]
+fn a_password_that_cannot_be_remembered_has_no_tick_but_a_reason() {
+    let mut stage = Stage::new(Mode::List);
+    let keep = Keep::Cannot("The keychain is locked.".into());
+    ask(
+        &mut stage,
+        "sftp",
+        Question::Password { wrong: false, keep },
+    );
+    assert!(stage.has_text("The keychain is locked."));
+    assert!(stage.has_text("Oryn forgets it when it quits."));
+    let tree = stage.ui.access_tree();
+    assert!(tree.iter().all(|node| node.role != Role::CheckBox));
+    stage.type_text("hunter2");
+    stage.key("enter");
+    assert_eq!(call(&mut stage).reply, Some(hunter2(false)));
+}
+
+#[test]
+fn a_remembered_password_goes_out_unencrypted_only_after_a_yes() {
+    let mut stage = Stage::new(Mode::List);
+    let question = |wrong| Question::Password {
+        wrong,
+        keep: Keep::Has,
+    };
+    ask(&mut stage, "ftp", question(false));
+    assert!(all_text(&stage).contains("The password is not encrypted."));
+    // What a hasty Enter does.
+    assert_eq!(focused(&stage), "Cancel");
+    stage.key("enter");
+    assert!(!has_dialog(&stage) && stage.calls.is_empty());
+    // The tick alone asks for nothing, as it is remembered already.
+    ask(&mut stage, "ftp", question(false));
+    turn_tick(&mut stage);
+    stage.click("Send unencrypted");
+    let reply = || Reply::Password {
+        password: None,
+        remember: false,
+    };
+    assert_eq!(call(&mut stage).reply, Some(reply()));
+    // After a wrong one the user wants to type.
+    let mut stage = Stage::new(Mode::List);
+    ask(&mut stage, "ftp", question(true));
+    assert_eq!(focused(&stage), "Password");
+
+    // The same with encryption, after a new key for instance.
+    let mut stage = Stage::new(Mode::List);
+    ask(&mut stage, "sftp", question(false));
+    assert!(!all_text(&stage).contains("not encrypted"));
+    assert_eq!(focused(&stage), "Cancel");
+    stage.click("Log in");
+    assert_eq!(call(&mut stage).reply, Some(reply()));
+}
+
+#[test]
+fn the_menu_and_the_list_of_commands_forget_the_password_of_a_server() {
+    let name = "Forget the password of this server";
+    let forgets = || Work::ForgetServer(server(Protocol::Sftp));
+    let mut stage = there();
+    stage.key_with("p", COMMAND);
+    stage.type_text(name);
+    stage.key("enter");
+    assert!(works(&mut stage).contains(&forgets()));
+    stage.press_with(organza::PointerButton::Secondary, point(700., 600.));
+    let short = "Forget the password for me@box";
+    let item = stage.node(Role::MenuItem, short).expect("the item");
+    stage.click_at(item.bounds.center());
+    assert_eq!(works(&mut stage), [forgets()]);
+
+    // A long name would make the menu wide.
+    let mut stage = Stage::new(Mode::List);
+    go(&mut stage, "sftp://me@a.very.long.name.example/home");
+    let ticket = call(&mut stage).ticket;
+    let mut long = far_folder("/home");
+    for crumb in &mut long.trail {
+        if let Location::There { server, .. } = &mut crumb.path {
+            server.host = "a.very.long.name.example".into();
+        }
+    }
+    answer(&mut stage, ticket, Ok(long));
+    stage.press_with(organza::PointerButton::Secondary, point(700., 600.));
+    assert!(stage.node(Role::MenuItem, name).is_some());
+
+    let mut stage = Stage::new(Mode::List);
+    command(&mut stage, "ForgetServer");
+    assert!(stage.has_text("This folder is not on a server"));
+    assert_eq!(works(&mut stage), []);
 }
 
 #[test]
@@ -675,10 +929,12 @@ fn a_key_with_a_passphrase_can_be_left_out() {
     let question = |wrong| Question::Passphrase {
         key: "/home/me/.ssh/id_rsa".into(),
         wrong,
+        keep: Keep::Offered,
     };
     let reply = |passphrase| Reply::Passphrase {
         key: "/home/me/.ssh/id_rsa".into(),
         passphrase,
+        remember: false,
     };
     let mut stage = Stage::new(Mode::List);
     ask(&mut stage, "sftp", question(false));
@@ -701,7 +957,7 @@ fn a_question_waits_for_the_dialog_that_is_open() {
     let ticket = call(&mut stage).ticket;
     stage.click("b.txt");
     stage.key("f2");
-    let question = Question::Password { wrong: false };
+    let question = asks(false);
     let window = &mut stage.window;
     window.ask_about_server(&mut stage.ui, ticket, question);
     stage.settle();
@@ -716,7 +972,7 @@ pub fn question(stage: &mut Stage, ticket: u32, question: Question) {
     stage.settle();
 }
 
-pub const PASSWORD: Question = Question::Password { wrong: false };
+pub const PASSWORD: Question = asks(false);
 
 #[test]
 fn a_question_of_another_tab_does_not_take_what_is_typed() {
@@ -863,7 +1119,7 @@ fn an_answer_goes_for_both_panes() {
     let request = call(&mut stage);
     assert_eq!((request.ticket, request.reply.is_some()), (right, true));
     // It was wrong, so the same pane asks again before the other tries.
-    question(&mut stage, right, Question::Password { wrong: true });
+    question(&mut stage, right, asks(true));
     assert!(stage.has_text("Wrong password") && stage.calls.is_empty());
     stage.type_text("hunter2");
     stage.key("enter");
@@ -1347,6 +1603,7 @@ fn what_does_not_work_on_a_server_is_not_offered() {
         "Select all",
         "Select by a pattern…",
         "Show hidden files",
+        "Forget the password for me@box",
     ];
     assert_eq!(items, right);
     let mut grid = there();

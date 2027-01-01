@@ -241,6 +241,15 @@ impl Server {
     pub(crate) fn shown_user(&self) -> String {
         encoded(&self.user, "")
     }
+
+    /// The address without the protocol, as `me@host:2222`.
+    pub(crate) fn name(&self) -> String {
+        let address = self.to_string();
+        address
+            .split_once("://")
+            .map_or("", |(_, name)| name)
+            .into()
+    }
 }
 
 /// Whether nobody sees the character, or it changes how others beside it look.

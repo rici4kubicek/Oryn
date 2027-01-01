@@ -191,6 +191,8 @@ pub(crate) enum Message {
     },
     Browse,
     CheckCopy,
+    /// Remember what is typed about a server, or do not.
+    Remember,
     Confirm,
     Cancel,
     SelectAll,
@@ -222,6 +224,8 @@ pub(crate) enum Message {
     },
     InPalette(InPalette),
     ForgetFolders,
+    /// Forget the password of the server of the open folder.
+    ForgetServer,
     Run(String),
     StopProgram(u64),
     OpenShortcuts,

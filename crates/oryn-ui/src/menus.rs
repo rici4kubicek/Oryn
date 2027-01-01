@@ -226,6 +226,13 @@ pub(crate) fn folder(kit: &Kit, state: FolderState) -> Menu {
 /// The menu of a folder on a server, which is at `location`, and of what is selected
 /// there, which `opens` if it is one folder. `hidden` is as in [`folder`].
 pub(crate) fn on_server(kit: &Kit, location: Location, opens: bool, hidden: bool) -> Menu {
+    // A long name would make the whole menu wide.
+    let forget = match &location {
+        Location::There { server, .. } if server.name().chars().count() <= 24 => {
+            tr!("Forget the password for {server}", server = server.name())
+        }
+        _ => tr!("Forget the password of this server").into(),
+    };
     let menu = Menu::new(tr!("Folder on a server"));
     let menu = match opens {
         true => menu.item(item(kit, tr!("Open"), Message::Open)).separator(),
@@ -238,6 +245,8 @@ pub(crate) fn on_server(kit: &Kit, location: Location, opens: bool, hidden: bool
     shown_as(kit, menu)
         .separator()
         .item(hidden_item(kit, hidden))
+        .separator()
+        .item(item(kit, &forget, Message::ForgetServer))
 }
 
 /// `shown` says whether hidden files are on the screen now.

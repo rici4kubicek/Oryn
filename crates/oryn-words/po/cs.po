@@ -745,6 +745,14 @@ msgstr "Oryn nedokázal přečíst výpis složky {folder} ze serveru: {line}"
 msgid "No such file on the server: {file}"
 msgstr "Na serveru není soubor {file}"
 
+#: crates/oryn-core/src/services/remote/keychain.rs
+msgid "The keychain of the system cannot be used now, or Oryn is not allowed to use it."
+msgstr "Systémovou klíčenku teď nelze použít, nebo k ní Oryn nemá přístup."
+
+#: crates/oryn-core/src/services/remote/keychain.rs
+msgid "The keychain of the system does not take it."
+msgstr "Systémová klíčenka to nepřijala."
+
 #: crates/oryn-core/src/services/remote/known_hosts.rs
 msgid "Failed to read {file}"
 msgstr "Soubor {file} se nepodařilo přečíst"
@@ -1860,6 +1868,10 @@ msgid "Forget the folders that you use often"
 msgstr "Vymazat seznam často používaných složek"
 
 #: crates/oryn-ui/src/commands.rs
+msgid "Forget the password of this server"
+msgstr "Zapomenout heslo k tomuto serveru"
+
+#: crates/oryn-ui/src/commands.rs
 msgid "All commands"
 msgstr "Všechny příkazy"
 
@@ -2558,6 +2570,26 @@ msgstr "Zkopírován obrázek {width} × {height}"
 #: crates/oryn-ui/src/host/browser.rs
 msgid "This window does not connect to servers"
 msgstr "Toto okno se neumí připojovat k serverům"
+
+#: crates/oryn-ui/src/host/browser.rs
+msgid "The password for {server} is forgotten"
+msgstr "Heslo k serveru {server} je zapomenuté"
+
+#: crates/oryn-ui/src/host/browser.rs
+msgid "Oryn has forgotten the password for {server}, but the file of an older Oryn may still have it. {why}"
+msgstr "Oryn zapomněl heslo k serveru {server}, ale v souboru starší verze Orynu může pořád být. {why}"
+
+#: crates/oryn-ui/src/host/browser.rs
+msgid "Oryn has forgotten the password for {server}, but could not look in the keychain. {why}"
+msgstr "Oryn zapomněl heslo k serveru {server}, ale do klíčenky se podívat nemohl. {why}"
+
+#: crates/oryn-ui/src/host/browser.rs
+msgid "The file of an older Oryn may still have it too. {why}"
+msgstr "Může být také pořád v souboru starší verze Orynu. {why}"
+
+#: crates/oryn-ui/src/host/browser.rs
+msgid "The password is not remembered. {why}"
+msgstr "Heslo se neuložilo. {why}"
 
 #: crates/oryn-ui/src/host/browser.rs
 msgid "Files on a server cannot be read yet"
@@ -3601,6 +3633,10 @@ msgid "Columns"
 msgstr "Sloupce"
 
 #: crates/oryn-ui/src/menus.rs
+msgid "Forget the password for {server}"
+msgstr "Zapomenout heslo k {server}"
+
+#: crates/oryn-ui/src/menus.rs
 msgid "Folder on a server"
 msgstr "Složka na serveru"
 
@@ -4616,6 +4652,18 @@ msgstr[1] "Kopírovat {count} položky do"
 msgstr[2] "Kopírovat {count} položek do"
 
 #: crates/oryn-ui/src/server.rs
+msgid "Oryn forgets it when it quits."
+msgstr "Oryn ho po ukončení zapomene."
+
+#: crates/oryn-ui/src/server.rs
+msgid "Otherwise Oryn forgets it when it quits."
+msgstr "Jinak ho Oryn po ukončení zapomene."
+
+#: crates/oryn-ui/src/server.rs
+msgid "Leave the field empty to send the password that Oryn remembers."
+msgstr "Když pole necháte prázdné, odešle se uložené heslo."
+
+#: crates/oryn-ui/src/server.rs
 msgid "Trust this server?"
 msgstr "Důvěřovat tomuto serveru?"
 
@@ -4648,24 +4696,36 @@ msgid "Password"
 msgstr "Heslo"
 
 #: crates/oryn-ui/src/server.rs
+msgid "The server refused the password that Oryn remembered."
+msgstr "Server odmítl uložené heslo."
+
+#: crates/oryn-ui/src/server.rs
 msgid "The password is not encrypted. Others in the network can read it, and all files too. An address with sftp:// or ftps:// is safe, if the server has one."
 msgstr "Heslo není šifrované. Ostatní v síti ho mohou přečíst, stejně jako všechny soubory. Adresa se sftp:// nebo ftps:// je bezpečná, pokud ji server nabízí."
 
 #: crates/oryn-ui/src/server.rs
-msgid "Oryn forgets it when it quits."
-msgstr "Oryn ho po ukončení zapomene."
+msgid "Remember the password in the keychain"
+msgstr "Uložit heslo do klíčenky"
 
 #: crates/oryn-ui/src/server.rs
 msgid "Password for {user}"
 msgstr "Heslo pro uživatele {user}"
 
 #: crates/oryn-ui/src/server.rs
-msgid "Passphrase for your key"
-msgstr "Heslo k vašemu klíči"
-
-#: crates/oryn-ui/src/server.rs
 msgid "Key"
 msgstr "Klíč"
+
+#: crates/oryn-ui/src/server.rs
+msgid "The passphrase that Oryn remembered does not open the key."
+msgstr "Uložené heslo klíč neotevře."
+
+#: crates/oryn-ui/src/server.rs
+msgid "Remember the passphrase in the keychain"
+msgstr "Uložit heslo ke klíči do klíčenky"
+
+#: crates/oryn-ui/src/server.rs
+msgid "Passphrase for your key"
+msgstr "Heslo k vašemu klíči"
 
 #: crates/oryn-ui/src/server.rs
 msgid "Wrong password"
@@ -5854,6 +5914,10 @@ msgstr "Ukládá se…"
 #: crates/oryn-ui/src/window/jobs.rs
 msgid "This does not work in an archive. Copy the files out first"
 msgstr "V archivu tohle nefunguje. Nejdřív soubory zkopírujte ven"
+
+#: crates/oryn-ui/src/window/jobs.rs
+msgid "This folder is not on a server"
+msgstr "Tato složka není na serveru"
 
 #: crates/oryn-ui/src/window/jobs.rs
 msgid "Only files of one folder can be duplicated together"

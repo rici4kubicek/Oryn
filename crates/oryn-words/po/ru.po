@@ -745,6 +745,14 @@ msgstr ""
 msgid "No such file on the server: {file}"
 msgstr ""
 
+#: crates/oryn-core/src/services/remote/keychain.rs
+msgid "The keychain of the system cannot be used now, or Oryn is not allowed to use it."
+msgstr ""
+
+#: crates/oryn-core/src/services/remote/keychain.rs
+msgid "The keychain of the system does not take it."
+msgstr ""
+
 #: crates/oryn-core/src/services/remote/known_hosts.rs
 msgid "Failed to read {file}"
 msgstr ""
@@ -1860,6 +1868,10 @@ msgid "Forget the folders that you use often"
 msgstr "Забыть частые папки"
 
 #: crates/oryn-ui/src/commands.rs
+msgid "Forget the password of this server"
+msgstr ""
+
+#: crates/oryn-ui/src/commands.rs
 msgid "All commands"
 msgstr "Все команды"
 
@@ -2557,6 +2569,26 @@ msgstr "Скопирована картинка {width} × {height}"
 
 #: crates/oryn-ui/src/host/browser.rs
 msgid "This window does not connect to servers"
+msgstr ""
+
+#: crates/oryn-ui/src/host/browser.rs
+msgid "The password for {server} is forgotten"
+msgstr ""
+
+#: crates/oryn-ui/src/host/browser.rs
+msgid "Oryn has forgotten the password for {server}, but the file of an older Oryn may still have it. {why}"
+msgstr "Oryn забыл пароль для {server}, но он может оставаться в файле старой версии Oryn. {why}"
+
+#: crates/oryn-ui/src/host/browser.rs
+msgid "Oryn has forgotten the password for {server}, but could not look in the keychain. {why}"
+msgstr ""
+
+#: crates/oryn-ui/src/host/browser.rs
+msgid "The file of an older Oryn may still have it too. {why}"
+msgstr "Он может оставаться и в файле старой версии Oryn. {why}"
+
+#: crates/oryn-ui/src/host/browser.rs
+msgid "The password is not remembered. {why}"
 msgstr ""
 
 #: crates/oryn-ui/src/host/browser.rs
@@ -3601,6 +3633,10 @@ msgid "Columns"
 msgstr "Колонки"
 
 #: crates/oryn-ui/src/menus.rs
+msgid "Forget the password for {server}"
+msgstr ""
+
+#: crates/oryn-ui/src/menus.rs
 msgid "Folder on a server"
 msgstr ""
 
@@ -4616,6 +4652,18 @@ msgstr[1] "Копировать {count} объекта в"
 msgstr[2] "Копировать {count} объектов в"
 
 #: crates/oryn-ui/src/server.rs
+msgid "Oryn forgets it when it quits."
+msgstr ""
+
+#: crates/oryn-ui/src/server.rs
+msgid "Otherwise Oryn forgets it when it quits."
+msgstr ""
+
+#: crates/oryn-ui/src/server.rs
+msgid "Leave the field empty to send the password that Oryn remembers."
+msgstr ""
+
+#: crates/oryn-ui/src/server.rs
 msgid "Trust this server?"
 msgstr ""
 
@@ -4648,11 +4696,15 @@ msgid "Password"
 msgstr "Пароль"
 
 #: crates/oryn-ui/src/server.rs
+msgid "The server refused the password that Oryn remembered."
+msgstr ""
+
+#: crates/oryn-ui/src/server.rs
 msgid "The password is not encrypted. Others in the network can read it, and all files too. An address with sftp:// or ftps:// is safe, if the server has one."
 msgstr ""
 
 #: crates/oryn-ui/src/server.rs
-msgid "Oryn forgets it when it quits."
+msgid "Remember the password in the keychain"
 msgstr ""
 
 #: crates/oryn-ui/src/server.rs
@@ -4660,11 +4712,19 @@ msgid "Password for {user}"
 msgstr ""
 
 #: crates/oryn-ui/src/server.rs
-msgid "Passphrase for your key"
+msgid "Key"
 msgstr ""
 
 #: crates/oryn-ui/src/server.rs
-msgid "Key"
+msgid "The passphrase that Oryn remembered does not open the key."
+msgstr ""
+
+#: crates/oryn-ui/src/server.rs
+msgid "Remember the passphrase in the keychain"
+msgstr ""
+
+#: crates/oryn-ui/src/server.rs
+msgid "Passphrase for your key"
 msgstr ""
 
 #: crates/oryn-ui/src/server.rs
@@ -5854,6 +5914,10 @@ msgstr "Сохранение…"
 #: crates/oryn-ui/src/window/jobs.rs
 msgid "This does not work in an archive. Copy the files out first"
 msgstr "В архиве это не работает. Сначала скопируйте файлы оттуда"
+
+#: crates/oryn-ui/src/window/jobs.rs
+msgid "This folder is not on a server"
+msgstr ""
 
 #: crates/oryn-ui/src/window/jobs.rs
 msgid "Only files of one folder can be duplicated together"

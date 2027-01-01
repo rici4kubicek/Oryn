@@ -12,8 +12,8 @@ use super::*;
 use crate::location::tests::far;
 use crate::{
     Call, Change, Comparer, Contents, Draft, FarFile, FarFolder, Found, GitHead, GitState, Hit,
-    Hurdle, Location, Mode, Pages, Place, Question, Reply, RunAt, Saved, Seal, Secret, Selected,
-    Tag, ToolbarPlace, Unseal,
+    Hurdle, Keep, Location, Mode, Pages, Place, Question, Reply, RunAt, Saved, Seal, Secret,
+    Selected, Server, Tag, ToolbarPlace, Unseal,
 };
 use oryn_words::Language;
 
@@ -3722,6 +3722,18 @@ fn a_window_that_keeps_no_searches_says_so() {
     }
 }
 
+fn asks(wrong: bool) -> Question {
+    let keep = Keep::Offered;
+    Question::Password { wrong, keep }
+}
+
+fn hunter2(remember: bool) -> Reply {
+    Reply::Password {
+        password: Some(Secret::new("hunter2")),
+        remember,
+    }
+}
+
 fn far_folder(call: &Call) -> FarFolder {
     let file = |name: &str| FarFile {
         name: name.into(),
@@ -3731,6 +3743,7 @@ fn far_folder(call: &Call) -> FarFolder {
         path: call.path.clone(),
         files: vec![file("there.txt"), file(".hidden")],
         left_out: 1,
+        trouble: None,
     }
 }
 
@@ -3808,9 +3821,9 @@ fn what_failed_is_put_again() {
 fn a_folder_on_a_server_comes_after_the_questions_about_it() {
     let (mut desk, kept) = with_own(&[], &[]);
     desk.browser.visit = Some(Arc::new(|call, _| match &call.reply {
-        None => Err(Hurdle::Ask(Question::Password { wrong: false })),
+        None => Err(Hurdle::Ask(asks(false))),
         Some(reply) => {
-            assert_eq!(*reply, Reply::Password(Secret::new("hunter2")));
+            assert_eq!(*reply, hunter2(false));
             Ok(far_folder(call))
         }
     }));
@@ -3834,6 +3847,55 @@ fn a_folder_on_a_server_comes_after_the_questions_about_it() {
         assert!(!text.contains(secret), "{text}");
         assert!(!visits.contains(secret), "{visits}");
     }
+}
+
+#[test]
+fn a_password_that_is_not_remembered_or_not_forgotten_says_why() {
+    let mut desk = Desk::new();
+    desk.browser.visit = Some(Arc::new(|call, _| {
+        Ok(FarFolder {
+            trouble: Some("It is locked.".into()),
+            ..far_folder(call)
+        })
+    }));
+    desk.browser.window.visit(far("/srv"));
+    desk.wait_for("there.txt");
+    desk.wait_for("The password is not remembered. It is locked.");
+
+    let (send, asked) = channel();
+    let send = Mutex::new(send);
+    desk.browser.forget_server = Some(Arc::new(move |server| {
+        send.lock().unwrap().send(server.clone()).unwrap();
+        match server.user.as_str() {
+            "me" => Left::default(),
+            user => Left {
+                keychain: (user != "third").then(|| "It is locked.".into()),
+                file: (user != "other").then(|| "It is damaged.".into()),
+            },
+        }
+    }));
+    let Location::There { server, .. } = far("/srv") else {
+        panic!("it is on a server");
+    };
+    let all = ["me", "other", "third", "both"].map(|user| Server {
+        user: user.into(),
+        ..server.clone()
+    });
+    let words = [
+        "The password for sftp://me@box is forgotten",
+        "Oryn has forgotten the password for sftp://other@box, but could not look in the \
+         keychain. It is locked.",
+        "Oryn has forgotten the password for sftp://third@box, but the file of an older Oryn \
+         may still have it. It is damaged.",
+        "Oryn has forgotten the password for sftp://both@box, but could not look in the \
+         keychain. It is locked. The file of an older Oryn may still have it too. It is damaged.",
+    ];
+    for (server, words) in all.iter().zip(words) {
+        let work = Work::ForgetServer(server.clone());
+        desk.browser.work(&mut desk.ui, work);
+        desk.wait_for(words);
+    }
+    assert_eq!(asked.try_iter().collect::<Vec<_>>(), all);
 }
 
 #[test]

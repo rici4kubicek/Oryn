@@ -90,6 +90,7 @@ OpenShortcuts
 OpenOwnCommands
 EditTags
 ClearFolderHistory
+ForgetServer
 OpenPalette
  · 
 ShowChecksums

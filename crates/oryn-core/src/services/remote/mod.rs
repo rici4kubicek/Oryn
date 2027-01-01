@@ -1,5 +1,6 @@
 pub mod error;
 pub mod ftp;
+pub mod keychain;
 mod known_hosts;
 mod line;
 pub mod mount;

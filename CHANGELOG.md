@@ -15,6 +15,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - On Windows without a graphics card, scrolling a folder takes less processor time and memory in the look with islands. The card of the files has square corners there; with a graphics card nothing changes.
 - On macOS the close, minimize and zoom buttons of the window stay in the middle of their row at every interface scale. At 125% they stood too high.
 
+### Security
+- Oryn can remember the password of a server or the passphrase of a key, if you tick it. It goes into the keychain of the system, never into a file. Passwords that versions up to 0.0.22 wrote as plain text into `remote_profiles.json` move there when Oryn starts, and leave the file only after that worked. Forget the password of this server takes them out again. (#486)
+
 ## [0.2.2] - 2027-01-01
 
 Oryn has a new look to try: two themes after the finance app Rolyn, one light and one dark. After the update Oryn asks once whether you want it. Thanks to @rici4kubicek for the fix of the tabs of servers.

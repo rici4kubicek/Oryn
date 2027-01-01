@@ -13,6 +13,7 @@ use oryn_core::keymap;
 use oryn_core::media::frames::{FrameStore, system_source};
 use oryn_core::plain_error::plain_error;
 use oryn_core::services::origin::SystemMark;
+use oryn_core::services::remote::keychain::Keychain;
 use oryn_core::settings::{Background, Settings, ThemeChoice, ToolbarPlace, WindowLayout};
 use oryn_core::shown::{ToolbarButton, Visibility};
 use oryn_core::spring::Delay;
@@ -48,7 +49,7 @@ use crate::recent::SavedFiles;
 use crate::remakes::DiskRemakes;
 use crate::seals::AgeSeals;
 use crate::searches::{SavedSearches, kept, root};
-use crate::servers::visit;
+use crate::servers::servers;
 use crate::tags::SavedTags;
 use crate::texts;
 use crate::trash::DiskTrash;
@@ -61,6 +62,7 @@ const MOST_LISTED: usize = 100_000;
 pub fn run() -> ! {
     let can_look = std::env::var_os("ORYN_NO_UPDATE_CHECK").is_none();
     let folder = std::env::args_os().nth(1).map(folder_argument);
+    let (visit, forget_server) = servers(host::home().join(".ssh"), Keychain::of_system());
     let mut start = Start {
         offers_look: offers_look(Settings::path(), host::was_open()),
         shortcuts: keymap::load(),
@@ -68,7 +70,8 @@ pub fn run() -> ! {
         pins: pins(),
         pin: Some(Box::new(pin)),
         find: Some(Box::new(find)),
-        visit: Some(visit(host::home().join(".ssh"))),
+        visit: Some(visit),
+        forget_server: Some(forget_server),
         ..start(Settings::load(), sys_locale::get_locales(), can_look)
     };
     offer_explorer(&mut start.settings);

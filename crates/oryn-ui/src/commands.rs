@@ -793,6 +793,13 @@ pub(crate) const COMMANDS: &[Command] = &[
         || Message::ForgetFolders,
     ),
     command(
+        "ForgetServer",
+        later!("Forget the password of this server"),
+        Glyph::Close,
+        &[],
+        || Message::ForgetServer,
+    ),
+    command(
         "OpenPalette",
         later!("All commands"),
         Glyph::Command,
@@ -879,6 +886,7 @@ mod tests {
             "OpenOwnCommands",
             "EditTags",
             "ClearFolderHistory",
+            "ForgetServer",
             "OpenPalette",
         ];
         let others: HashSet<_> = others.into_iter().collect();

@@ -36,8 +36,8 @@ use crate::system::{MAC, WINDOWS};
 use crate::{
     Call, Change, Comparer, Draft, FarFolder, Finding, Found, GitState, Hit, Hurdle, Job, Location,
     Locked, Mode, Moment, OtherPane, Packing, Rewrite, Seal, Search, Searched, Secret, Seen,
-    Setting, Settings, Shells, ShortcutChange, Shortcuts, Spares, Sum, Tag, Tags, Theme, Thrown,
-    TitleBar, Traits, Troubles, Unseal, Way, archive_stem,
+    Server, Setting, Settings, Shells, ShortcutChange, Shortcuts, Spares, Sum, Tag, Tags, Theme,
+    Thrown, TitleBar, Traits, Troubles, Unseal, Way, archive_stem,
 };
 use browser::Leave;
 use packed::Shelf;
@@ -98,6 +98,7 @@ pub struct Start {
     pub files: Option<Arc<dyn KeepFiles>>,
     pub shells: Option<Rc<dyn Shells>>,
     pub visit: Option<Visit>,
+    pub forget_server: Option<ForgetServer>,
     pub theme: Option<Theme>,
     pub mode: Option<Mode>,
     /// Whether to ask if the user wants the new look.
@@ -309,6 +310,18 @@ pub type Hunt = Box<dyn FnOnce(&AtomicBool, &mut dyn FnMut(Hit)) -> Searched + S
 /// Reads a folder on a server, or says what the user has to answer before it can. It may
 /// take a while. Nobody waits for it once the flag is set.
 pub type Visit = Arc<dyn Fn(&Call, &AtomicBool) -> Result<FarFolder, Hurdle> + Send + Sync>;
+
+/// Forgets what the user said about a server, here and in the keychain of the system. It
+/// may take a while, as the system may ask the user for leave.
+pub type ForgetServer = Arc<dyn Fn(&Server) -> Left + Send + Sync>;
+
+/// Why a password that was to be forgotten may still be somewhere.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Left {
+    pub keychain: Option<String>,
+    /// The file that an older Oryn wrote passwords into.
+    pub file: Option<String>,
+}
 
 pub type Look = Arc<dyn Fn() -> Result<Option<Newer>, String> + Send + Sync>;
 
