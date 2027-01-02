@@ -70,9 +70,10 @@ mod worker;
 use deed::Deed;
 use pace::{Pause, Ways};
 use past::{History, Step, Way};
+use reach::Reach;
 use seal::Turn;
 use unfinished::{Mark, Notes};
-pub use worker::{Tools, Worker};
+pub use worker::{BROKEN, Tools, Worker};
 
 const QUIET: Duration = Duration::from_millis(250);
 const PACE: Duration = Duration::from_millis(100);
@@ -147,6 +148,11 @@ pub enum Task {
 }
 
 impl Task {
+    /// Whether it does something in one of the folders, as far as that is known before.
+    pub fn touches(&self, folders: &[PathBuf]) -> bool {
+        Reach::of(self).touches(folders)
+    }
+
     fn asks_checks(&self) -> Option<bool> {
         match self {
             Task::Put { checks, .. } => *checks,
@@ -1048,7 +1054,7 @@ pub fn why(error: &io::Error) -> String {
 
 #[cfg(test)]
 #[path = "work_tests.rs"]
-mod tests;
+pub(super) mod tests;
 
 #[cfg(test)]
 #[path = "spare_tests.rs"]

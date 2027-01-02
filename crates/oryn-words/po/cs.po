@@ -306,6 +306,22 @@ msgstr "Text má víc než 10 MB, limit přesáhl soubor „{name}“"
 msgid "{name} cannot be read: {why}"
 msgstr "Soubor „{name}“ nelze přečíst: {why}"
 
+#: crates/oryn-core/src/eject.rs
+msgid "The system did not switch it off"
+msgstr "Systém ho nevypnul"
+
+#: crates/oryn-core/src/eject.rs
+msgid "{program} still uses it. Close what it has open there, and try again"
+msgstr "Ještě ho používá program {program}. Zavřete, co tam má otevřené, a zkuste to znovu"
+
+#: crates/oryn-core/src/eject.rs
+msgid "A program still uses it. Close what is open there, and try again"
+msgstr "Ještě ho používá nějaký program. Zavřete, co je z něj otevřené, a zkuste to znovu"
+
+#: crates/oryn-core/src/eject.rs
+msgid "The system did not answer in time"
+msgstr "Systém včas neodpověděl"
+
 #: crates/oryn-core/src/folder_compare.rs
 msgid "it is the same folder on both sides"
 msgstr "na obou stranách je stejná složka"
@@ -872,6 +888,14 @@ msgstr "Takový den neexistuje"
 #: crates/oryn-core/src/set_date.rs
 msgid "There is no such time that day, as the clock is put forward"
 msgstr "Takový čas v ten den není, hodiny se posouvají dopředu"
+
+#: crates/oryn-core/src/sticks.rs
+msgid "The system does not tell about this disk now. Try again"
+msgstr "Systém teď o tomto disku nic neříká. Zkuste to znovu"
+
+#: crates/oryn-core/src/sticks.rs
+msgid "The disk there has changed. Try again"
+msgstr "Mezitím se tam disk změnil. Zkuste to znovu"
 
 #: crates/oryn-core/src/text_file.rs
 msgid "This is not a file that can be changed here"
@@ -1708,6 +1732,10 @@ msgid "Git…"
 msgstr "Git…"
 
 #: crates/oryn-ui/src/commands.rs
+msgid "Eject the disk"
+msgstr "Vysunout disk"
+
+#: crates/oryn-ui/src/commands.rs
 msgid "Show the Recycle Bin"
 msgstr "Zobrazit Koš"
 
@@ -2529,6 +2557,34 @@ msgid "The tags stay as they were. {why}"
 msgstr "Značky zůstaly, jak byly. {why}"
 
 #: crates/oryn-ui/src/host/browser.rs
+msgid "{name} is not ejected, as Oryn still works there. {work}"
+msgstr "Disk „{name}“ zůstal připojený, protože na něm Oryn ještě pracuje. {work}"
+
+#: crates/oryn-ui/src/host/browser.rs
+msgid "{name} is not ejected, as some work in Oryn still waits. {work}"
+msgstr "Disk „{name}“ zůstal připojený, protože v Orynu ještě čeká nějaká práce. {work}"
+
+#: crates/oryn-ui/src/host/browser.rs
+msgid "{name} is not ejected, as the terminal was opened in a folder there and cannot leave it now. End what runs in it, or type exit"
+msgstr "Disk „{name}“ zůstal připojený, protože terminál byl otevřený v jeho složce a teď z ní nemůže odejít. Ukončete, co v něm běží, nebo napište exit"
+
+#: crates/oryn-ui/src/host/browser.rs
+msgid "Ejecting {name}…"
+msgstr "Vysouvá se disk „{name}“…"
+
+#: crates/oryn-ui/src/host/browser.rs
+msgid "{name} is ejected"
+msgstr "Disk „{name}“ je vysunutý"
+
+#: crates/oryn-ui/src/host/browser.rs
+msgid "{name} is disconnected, but do not pull the disk out yet, as another part of it may still be in use. {why}"
+msgstr "„{name}“ je odpojený, ale disk ještě nevytahujte, jeho jinou část možná něco používá. {why}"
+
+#: crates/oryn-ui/src/host/browser.rs
+msgid "{name} cannot be ejected. {why}"
+msgstr "Disk „{name}“ nelze vysunout. {why}"
+
+#: crates/oryn-ui/src/host/browser.rs
 msgid "Cannot open {what}: {why}"
 msgstr "Nepodařilo se otevřít {what}: {why}"
 
@@ -2622,6 +2678,10 @@ msgstr "Systém souborů"
 #: crates/oryn-ui/src/host/browser.rs
 msgid "Recent"
 msgstr "Nedávné"
+
+#: crates/oryn-ui/src/host/browser.rs
+msgid "{name} is being ejected, so this does not start"
+msgstr "Disk „{name}“ se právě vysouvá, proto se to nespustilo"
 
 #: crates/oryn-ui/src/host/browser.rs
 msgid "Home"
@@ -3643,6 +3703,14 @@ msgstr "Smazat…"
 #: crates/oryn-ui/src/menus.rs
 msgid "Favourite"
 msgstr "Oblíbená složka"
+
+#: crates/oryn-ui/src/menus.rs
+msgid "Disk"
+msgstr "Disk"
+
+#: crates/oryn-ui/src/menus.rs
+msgid "Eject"
+msgstr "Vysunout"
 
 #: crates/oryn-ui/src/menus.rs
 msgid "Tab"
@@ -5098,6 +5166,10 @@ msgstr "Koš"
 #: crates/oryn-ui/src/sidebar.rs
 msgid "{free} free of {total}"
 msgstr "Volno: {free} z {total}"
+
+#: crates/oryn-ui/src/sidebar.rs
+msgid "Ejecting…"
+msgstr "Vysouvá se…"
 
 #: crates/oryn-ui/src/sidebar.rs
 msgid "Hide sidebar"

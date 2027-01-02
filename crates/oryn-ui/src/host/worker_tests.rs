@@ -403,3 +403,25 @@ fn every_work_has_words_for_the_list() {
         assert!(task.words().starts_with(words), "{}", task.words());
     }
 }
+
+#[test]
+fn work_on_a_disk_is_named_until_it_ends() {
+    let room = room();
+    let (worker, told) = asking(&room);
+    let works_in = |folders: &[&str]| worker.works_in(&room.paths(folders));
+    for folders in [
+        &["Work"][..],
+        &["Play", "Work"],
+        &[""],
+        &["Work/a.txt/deep"],
+    ] {
+        let named = works_in(folders);
+        let is_named = named.is_some_and(|(words, known)| known && !words.is_empty());
+        assert!(is_named, "{folders:?}");
+    }
+    assert_eq!(works_in(&["Play"]), None);
+    worker.settle(None);
+    done(&told);
+    assert_eq!(works_in(&["Work"]), None);
+    worker.close();
+}

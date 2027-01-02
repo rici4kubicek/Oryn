@@ -61,7 +61,8 @@ impl Window {
     }
 
     pub(super) fn settle_terminal(&mut self, ui: &mut Ui, now: Instant) {
-        let folder = shell_folder(self.pane.open());
+        let open = self.pane.open();
+        let folder = shell_folder(open).filter(|_| !self.is_ejecting(open.root()));
         self.drawer.follow(ui, folder, now);
     }
 }

@@ -104,6 +104,7 @@ ToggleTerminal
 Git
 ShowFileHistory
 ShowGit
+EjectDrive
 ShowTrash
 ResizePictures
 ToggleMark

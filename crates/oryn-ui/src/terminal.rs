@@ -1,4 +1,4 @@
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
@@ -165,6 +165,27 @@ impl Drawer {
         let height = (ui.viewport().h * PART).clamp(LEAST, MOST).round();
         let slot: NodeId = at(&self.slot);
         ui.set_style(slot, |s| s.size.height = Dimension::Length(height));
+    }
+
+    /// Has the shell leave the disks and go to the folder `to`. It stays where it is until
+    /// [`Drawer::come_along`] or another folder. False if the shell cannot leave, as
+    /// something runs in it or is typed.
+    pub fn leave(&mut self, ui: &mut Ui, disks: &[PathBuf], to: &Path) -> bool {
+        let told = self.told.as_deref().map(Path::new);
+        let there = told.is_some_and(|told| disks.iter().any(|disk| told.starts_with(disk)));
+        let Some(shell) = self.shell.as_ref().filter(|_| there) else {
+            return true;
+        };
+        let goes = shell.go_to(ui, to);
+        if goes {
+            self.told = Some(to.to_string_lossy().into());
+        }
+        goes
+    }
+
+    /// Has the shell go to the open folder again.
+    pub fn come_along(&mut self) {
+        self.seen = None;
     }
 
     pub fn follow(&mut self, ui: &mut Ui, folder: Option<&str>, now: Instant) {

@@ -14,18 +14,18 @@ use crate::saved::search_path;
 use crate::system::{MAC, WINDOWS, trash};
 use crate::work::ON_SERVER;
 use crate::{
-    Again, Call, Contents, Crumb, Disk, EditRequest, EditTask, Edited, ExamineRequest, FarFolder,
-    FileView, Finding, Folder, FoundHit, FoundPath, Hurdle, JobRequest, ListRequest, Location,
-    Locked, OwnCommand, PageRequest, PictureRequest, PictureTicket, Place, PlaceGroup, PlaceKind,
-    ReadRequest, SavedSearch, Search, Searched, Selected, Server, Setting, Settings, Shortcuts,
-    SideGroup, SidebarPlace, Solver, Tag, Tags, Traits, Unfinished, View, Window, Work,
+    Again, Call, Contents, Crumb, Disk, EditRequest, EditTask, Edited, Ejects, ExamineRequest,
+    FarFolder, FileView, Finding, Folder, FoundHit, FoundPath, Hurdle, JobRequest, ListRequest,
+    Location, Locked, OwnCommand, PageRequest, PictureRequest, PictureTicket, Place, PlaceGroup,
+    PlaceKind, ReadRequest, SavedSearch, Search, Searched, Selected, Server, Setting, Settings,
+    Shortcuts, SideGroup, SidebarPlace, Solver, Tag, Tags, Traits, Unfinished, View, Window, Work,
 };
 use organza::{App, FileDialog, FrameInfo, Image, Key, Ui};
 use organza_files::{Entry, ListingBuilder, UserFolder, Watch, user_folder};
 use oryn_words::{later, tr, translated};
 
 use super::again::look_again;
-use super::drives::{Board, Drive};
+use super::drives::{Board, Parted, Stick};
 use super::held::held;
 use super::locks::{Hold, Locks};
 use super::own::Programs;
@@ -81,6 +81,8 @@ pub(super) enum Answer {
     Opened(Result<Option<Vec<String>>, String>),
     Drives(Vec<(String, PathBuf)>),
     Room(PathBuf, Option<Disk>),
+    Ejectable(Vec<Stick>),
+    Ejected(String, Stick, Parted),
     Tags(u32, Tags),
     Git(Seen),
     Commands(Result<Vec<OwnCommand>, String>),
@@ -218,6 +220,8 @@ pub struct Browser {
     pub(super) outbox: Outbox,
     answers: Receiver<Answer>,
     making: usize,
+    /// Pictures of files on a disk that is being ejected, as making one would hold it.
+    resting: Vec<PictureRequest>,
     making_most: usize,
     reading: usize,
     drawing: bool,
@@ -242,7 +246,7 @@ impl Browser {
         let home = home();
         let root = home.ancestors().last().unwrap_or(&home);
         let drives = Board::new(root_name(root), root.to_path_buf());
-        let mut window = Window::new(ui, places(pins, &drives.known, &[], &[], &[]), view, files);
+        let mut window = Window::new(ui, places(pins, &drives, &[], &[], &[]), view, files);
         window.visit(folder);
         let (sender, answers) = channel();
         Browser {
@@ -304,6 +308,7 @@ impl Browser {
             outbox: Outbox { sender, wake },
             answers,
             making: 0,
+            resting: Vec::new(),
             making_most: at_once(),
             reading: 0,
             drawing: false,
@@ -514,7 +519,14 @@ impl Browser {
             return self.window.say(ui, translated(why));
         }
         if let Some(task) = self.task(ui, work) {
-            self.start(task);
+            let touches = |parts: &[PathBuf]| match &self.worker {
+                Some(worker) => worker.touches(&task, parts),
+                None => task.touches(parts),
+            };
+            match self.drives.leaving(touches) {
+                Some(name) => self.window.say(ui, ejecting(name)),
+                None => self.start(task),
+            }
         }
     }
 
@@ -729,6 +741,7 @@ impl Browser {
             Work::Pin { folder, on } => self.pin(ui, &folder.location().local()?, on),
             Work::Tag { files, tag, on } => self.tag(ui, &files.paths()?, &tag, on),
             Work::Set(setting) => self.set(ui, setting),
+            Work::Eject(drive) => self.eject(ui, drive),
             Work::Update => self.go_on_with_update(ui),
             Work::Quit => self.leaves = Some(Leave::Quit),
             Work::Leave => self.leave(ui),
@@ -745,7 +758,10 @@ impl Browser {
     }
 
     fn search(&mut self, ui: &mut Ui, ticket: u32, search: &Search) {
+        let leaves = search.folder.local();
+        let leaves = leaves.and_then(|folder| self.is_ejecting(&folder));
         let hunt = match &self.find {
+            _ if leaves.is_some() => Err(leaves.unwrap_or_default()),
             Some(find) => find(search),
             None => Err(tr!("This window does not search").into()),
         };
@@ -868,7 +884,7 @@ impl Browser {
     pub(super) fn show_places(&mut self, ui: &mut Ui) {
         let mut places = places(
             self.pins.as_deref(),
-            &self.drives.known,
+            &self.drives,
             &self.saved,
             &self.tags_used,
             &self.settings.hidden_groups,
@@ -877,6 +893,78 @@ impl Browser {
             places[0].places.push(recent());
         }
         self.window.set_places(ui, places);
+    }
+
+    fn eject(&mut self, ui: &mut Ui, drive: PathBuf) {
+        let Some((name, stick)) = self.drives.to_eject(&drive) else {
+            return;
+        };
+        let worker = self.worker.as_ref();
+        let words = match worker.and_then(|worker| worker.works_in(&stick.parts)) {
+            Some((work, true)) => tr!(
+                "{name} is not ejected, as Oryn still works there. {work}",
+                name = name,
+                work = work
+            ),
+            Some((work, false)) => tr!(
+                "{name} is not ejected, as some work in Oryn still waits. {work}",
+                name = name,
+                work = work
+            ),
+            None if !self.window.let_go(ui, &stick.parts, &home()) => tr!(
+                "{name} is not ejected, as the terminal was opened in a folder there and cannot leave it now. End what runs in it, or type exit",
+                name = name
+            ),
+            None => {
+                let words = tr!("Ejecting {name}…", name = name);
+                self.drives.eject(&self.outbox, name, stick);
+                self.end_unwanted_search();
+                self.end_unwanted_watches();
+                self.show_places(ui);
+                words
+            }
+        };
+        self.window.say(ui, words);
+    }
+
+    fn ejected(&mut self, ui: &mut Ui, name: &str, stick: &Stick, parted: Parted) {
+        let Parted { gone, done } = parted;
+        self.drives.ejected(stick, &gone);
+        self.show_places(ui);
+        let rest = stick.parts.iter().filter(|part| !gone.contains(part));
+        let rest: Vec<_> = rest.cloned().collect();
+        self.window.leave(ui, &gone, &home());
+        self.window.stay(&rest);
+        let words = match done {
+            Ok(()) => tr!("{name} is ejected", name = name),
+            Err(why) if gone.contains(&stick.path) => tr!(
+                "{name} is disconnected, but do not pull the disk out yet, as another part of it may still be in use. {why}",
+                name = name,
+                why = why
+            ),
+            Err(why) => tr!("{name} cannot be ejected. {why}", name = name, why = why),
+        };
+        self.window.say(ui, words);
+    }
+
+    /// Why no search can go through `folder`, if a disk there is being ejected.
+    fn is_ejecting(&self, folder: &Path) -> Option<String> {
+        let meets = |parts: &[PathBuf]| {
+            let mut parts = parts.iter();
+            parts.any(|part| folder.starts_with(part) || part.starts_with(folder))
+        };
+        self.drives.leaving(meets).map(ejecting)
+    }
+
+    /// Stops looking at folders that are not open any more, or whose disk is being ejected.
+    fn end_unwanted_watches(&mut self) {
+        let (window, drives) = (&self.window, &self.drives);
+        let wanted = |path: &str| {
+            let leaves = drives.leaving_with(Path::new(path)).is_some();
+            window.folders().any(|open| open == path) && !leaves
+        };
+        self.watched.retain(|w| wanted(&w.path));
+        self.looks.keep(wanted);
     }
 
     fn start(&mut self, task: Task) {
@@ -1102,6 +1190,25 @@ impl Browser {
         }
     }
 
+    /// The next picture to make. Those on a disk that is being ejected wait for its end.
+    fn next_picture(&mut self) -> Option<PictureRequest> {
+        let drives = &self.drives;
+        let rests = |request: &PictureRequest| {
+            let folder = request.folder.local();
+            folder.is_some_and(|folder| drives.leaving_with(&folder).is_some())
+        };
+        if let Some(next) = self.resting.iter().position(|request| !rests(request)) {
+            return Some(self.resting.remove(next));
+        }
+        while let Some(request) = self.window.next_picture() {
+            if !rests(&request) {
+                return Some(request);
+            }
+            self.resting.push(request);
+        }
+        None
+    }
+
     fn picture(&mut self, request: PictureRequest) {
         self.making += 1;
         let (outbox, kept) = (self.outbox.clone(), self.pictures.clone());
@@ -1117,9 +1224,15 @@ impl Browser {
     }
 
     fn read(&mut self, request: ReadRequest) {
+        let file = request.folder.local();
+        let file = file.map(|folder| folder.join(&request.file));
+        let leaves = file.and_then(|file| self.drives.leaving_with(&file).map(ejecting));
         self.reading += 1;
         let (read, locks, shelf) = (self.read.clone(), self.locks(), self.shelf());
         self.outbox.start(move |_| {
+            if let Some(why) = leaves {
+                return Answer::Read(request.ticket, Err(why));
+            }
             let Some(folder) = request.folder.local() else {
                 let why = tr!("Files on a server cannot be read yet");
                 return Answer::Read(request.ticket, Err(why.into()));
@@ -1314,6 +1427,11 @@ impl Browser {
                     self.show_places(ui);
                 }
             }
+            Answer::Ejectable(sticks) => {
+                self.drives.can_eject(&sticks);
+                self.show_places(ui);
+            }
+            Answer::Ejected(name, stick, parted) => self.ejected(ui, &name, &stick, parted),
             Answer::Commands(commands) => {
                 self.show_commands(ui, commands);
             }
@@ -1380,11 +1498,7 @@ impl App for Browser {
         self.end_unwanted_search();
         self.lock_what_was_left();
         self.end_unwanted_calls();
-        let window = &self.window;
-        self.watched
-            .retain(|w| window.folders().any(|path| path == w.path));
-        self.looks
-            .keep(|path| window.folders().any(|open| open == path));
+        self.end_unwanted_watches();
         while let Some(work) = self.window.next_work() {
             self.work(ui, work);
         }
@@ -1406,7 +1520,7 @@ impl App for Browser {
             self.run(request);
         }
         while self.making < self.making_most
-            && let Some(request) = self.window.next_picture()
+            && let Some(request) = self.next_picture()
         {
             self.picture(request);
         }
@@ -1700,12 +1814,20 @@ fn recent() -> SidebarPlace {
         note: String::new(),
         room: None,
         pinned: false,
+        ejects: Ejects::Never,
     }
+}
+
+fn ejecting(name: &str) -> String {
+    tr!(
+        "{name} is being ejected, so this does not start",
+        name = name
+    )
 }
 
 fn places(
     pins: Option<&[PathBuf]>,
-    drives: &[Drive],
+    drives: &Board,
     searches: &[SavedSearch],
     tags: &[Tag],
     hidden: &[SideGroup],
@@ -1717,6 +1839,7 @@ fn places(
         note: String::new(),
         room: None,
         pinned: false,
+        ejects: Ejects::Never,
     };
     let group = |of: SideGroup, places: Vec<_>| PlaceGroup {
         title: translated(of.name()).into(),
@@ -1758,13 +1881,17 @@ fn places(
         group(
             SideGroup::Disks,
             drives
+                .known
                 .iter()
-                .map(|Drive { name, path, room }| {
-                    let known = name == FILE_SYSTEM;
-                    let name = if known { translated(FILE_SYSTEM) } else { name };
+                .map(|drive| {
+                    let name = match &drive.name[..] {
+                        FILE_SYSTEM => translated(FILE_SYSTEM),
+                        name => name,
+                    };
                     SidebarPlace {
-                        room: *room,
-                        ..place(PlaceKind::Disk, name, path)
+                        room: drive.room,
+                        ejects: drives.ejects(drive),
+                        ..place(PlaceKind::Disk, name, &drive.path)
                     }
                 })
                 .collect(),

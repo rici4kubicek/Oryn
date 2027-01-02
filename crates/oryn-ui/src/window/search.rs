@@ -137,7 +137,7 @@ impl Window {
         }
     }
 
-    fn end_search(&mut self, ui: &mut Ui, ticket: u32, state: State) {
+    pub(super) fn end_search(&mut self, ui: &mut Ui, ticket: u32, state: State) {
         for pane in self.panes_mut() {
             let Some(index) = searching_tab(pane, ticket) else {
                 continue;

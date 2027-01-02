@@ -126,7 +126,7 @@ pub use search::{Hit, Search, Searched};
 pub use server::{Call, FarFile, FarFolder, Hurdle, Question, Reply};
 pub use settings::{Comparer, Removal, Scale, Setting, Settings, SpeedLimit, ToolbarPlace};
 pub use shortcuts::{ShortcutChange, Shortcuts};
-pub use sidebar::{PlaceGroup, PlaceKind, SideGroup, SidebarPlace};
+pub use sidebar::{Ejects, PlaceGroup, PlaceKind, SideGroup, SidebarPlace};
 pub use spring::Spring;
 pub use sums::is_sum_list;
 pub use tags::{Tag, Tags};

@@ -6,7 +6,7 @@ use std::rc::Rc;
 use oryn_words::tr;
 
 use crate::location::Location;
-use crate::sidebar::{PlaceGroup, PlaceKind, SidebarPlace};
+use crate::sidebar::{Ejects, PlaceGroup, PlaceKind, SidebarPlace};
 use crate::work::{Steps, Went};
 
 #[derive(Default)]
@@ -85,6 +85,7 @@ impl Shelf {
                 note: count.to_string(),
                 room: None,
                 pinned: false,
+                ejects: Ejects::Never,
             };
             let special =
                 |place: &SidebarPlace| matches!(place.kind, PlaceKind::Home | PlaceKind::Recent);

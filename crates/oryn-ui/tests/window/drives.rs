@@ -1,5 +1,5 @@
 use organza::{AccessValue, Paint, Role};
-use oryn_ui::{Disk, Mode, PlaceGroup, PlaceKind, SidebarPlace, Theme, View};
+use oryn_ui::{Disk, Ejects, Mode, PlaceGroup, PlaceKind, SidebarPlace, Theme, View};
 
 use crate::stage::Stage;
 
@@ -16,6 +16,7 @@ fn drives(rooms: &[(&str, Option<(u64, u64)>)]) -> Vec<PlaceGroup> {
             total: total * GB,
         }),
         pinned: false,
+        ejects: Ejects::Never,
     };
     vec![PlaceGroup {
         title: "Disks and servers".into(),

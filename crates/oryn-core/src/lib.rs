@@ -64,6 +64,7 @@ pub mod split_join;
 pub mod spring;
 pub mod stamp;
 pub mod stats;
+pub mod sticks;
 pub mod text_file;
 pub mod thumbs;
 pub mod tools;

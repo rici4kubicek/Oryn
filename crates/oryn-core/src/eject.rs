@@ -1,8 +1,14 @@
-use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::fs::File;
+use std::io::{self, Read, Seek};
+use std::path::Path;
+use std::process::{Command, ExitStatus, Stdio};
+use std::thread;
+use std::time::{Duration, Instant};
 
+use oryn_words::tr;
 use parking_lot::Mutex;
 
+use crate::family::Family;
 use crate::stats::{drive_letter, Volume};
 use crate::tools::launch::Os;
 
@@ -24,6 +30,12 @@ impl Cmd {
 pub type Runner = fn(&Cmd) -> Result<(), String>;
 
 static RUNNER: Mutex<Option<Runner>> = Mutex::new(None);
+
+/// A test must not eject a real disk.
+const IN_TEST: bool = cfg!(any(test, feature = "test-support"));
+
+/// Longer than the minute after which `diskutil` gives up by itself.
+pub(crate) const DEADLINE: Duration = Duration::from_secs(90);
 
 const NETWORK_FS: [&str; 12] = [
     "cifs",
@@ -77,11 +89,11 @@ pub fn plan(v: &Volume, os: Os, device: Option<&str>, has_udisks: bool) -> Vec<C
     let mount = v.mount.to_string_lossy().into_owned();
     let sync = Cmd::new("sync", &[]);
     match os {
-        Os::Mac if v.removable => vec![sync, Cmd::new("diskutil", &["eject", &mount])],
+        // diskutil and udisks write what is left by themselves.
+        Os::Mac if v.removable => vec![Cmd::new("diskutil", &["eject", &mount])],
         Os::Mac => vec![sync, Cmd::new("diskutil", &["unmount", &mount])],
         Os::Linux => match device {
             Some(dev) if v.removable && has_udisks => vec![
-                sync,
                 Cmd::new("udisksctl", &["unmount", "-b", dev]),
                 Cmd::new("udisksctl", &["power-off", "-b", dev]),
             ],
@@ -120,8 +132,69 @@ fn on_path(program: &str) -> bool {
         .unwrap_or(false)
 }
 
+/// Ejects the volume and forces nothing. The error is for the user. The volume can be
+/// gone all the same, which [`is_mounted`] tells.
+pub fn eject(v: &Volume) -> Result<(), String> {
+    plan_here(v).iter().try_for_each(step)
+}
+
+fn step(cmd: &Cmd) -> Result<(), String> {
+    run(std::slice::from_ref(cmd)).map_err(|told| trouble(cmd, &told))
+}
+
+fn trouble(cmd: &Cmd, told: &str) -> String {
+    match cmd.args.first() {
+        // Nothing of the volume is in use any more, as it is unmounted.
+        Some(verb) if verb == "power-off" => tr!("The system did not switch it off").into(),
+        _ => why(told),
+    }
+}
+
+#[cfg(unix)]
+pub fn is_mounted(mount: &Path) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    let device = |path: &Path| path.metadata().ok().map(|facts| facts.dev());
+    let own = device(mount);
+    own.is_some() && own != mount.parent().and_then(device)
+}
+
+#[cfg(not(unix))]
+pub fn is_mounted(mount: &Path) -> bool {
+    mount.exists()
+}
+
+/// What the system told in plain words, with the program that uses the disk if it named one.
+fn why(told: &str) -> String {
+    let told = told.trim();
+    if let Some(program) = dissenter(told) {
+        return tr!(
+            "{program} still uses it. Close what it has open there, and try again",
+            program = program
+        );
+    }
+    let lower = told.to_lowercase();
+    if ["busy", "in use", "dissented"]
+        .iter()
+        .any(|word| lower.contains(word))
+    {
+        return tr!("A program still uses it. Close what is open there, and try again").into();
+    }
+    told.into()
+}
+
+/// The program that macOS names, as in `Unmount was dissented by PID 612 (/bin/zsh)`.
+fn dissenter(told: &str) -> Option<&str> {
+    let (_, after) = told.split_once("dissented by PID ")?;
+    let (_, program) = after.lines().next()?.split_once('(')?;
+    let program = program.strip_suffix(')')?;
+    // The system itself has no path.
+    let (_, name) = program.rsplit_once('/')?;
+    (!name.is_empty()).then_some(name)
+}
+
 pub fn run(cmds: &[Cmd]) -> Result<(), String> {
-    let runner = (*RUNNER.lock()).unwrap_or(system);
+    let usual = if IN_TEST { refuse } else { system };
+    let runner = (*RUNNER.lock()).unwrap_or(usual);
     run_with(cmds, runner)
 }
 
@@ -129,15 +202,30 @@ pub fn run_with(cmds: &[Cmd], runner: Runner) -> Result<(), String> {
     cmds.iter().try_for_each(runner)
 }
 
+fn refuse(cmd: &Cmd) -> Result<(), String> {
+    Err(format!("{} does not run in a test", cmd.program))
+}
+
 fn system(cmd: &Cmd) -> Result<(), String> {
-    let output = Command::new(&cmd.program)
-        .args(&cmd.args)
-        .output()
-        .map_err(|e| format!("{} failed: {e}", cmd.program))?;
-    if output.status.success() {
+    within(cmd, DEADLINE)
+}
+
+fn within(cmd: &Cmd, most: Duration) -> Result<(), String> {
+    let mut command = Command::new(&cmd.program);
+    // `why` reads the English words.
+    command.args(&cmd.args).env("LC_ALL", "C");
+    command.stdin(Stdio::null());
+    let failed = |error: io::Error| match error.kind() {
+        io::ErrorKind::TimedOut => tr!("The system did not answer in time").to_string(),
+        _ => format!("{} failed: {error}", cmd.program),
+    };
+    let (status, [_, mut told]) = finish(&mut command, most).map_err(failed)?;
+    if status.success() {
         return Ok(());
     }
-    let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+    let mut stderr = Vec::new();
+    told.read_to_end(&mut stderr).map_err(failed)?;
+    let stderr = String::from_utf8_lossy(&stderr).trim().to_string();
     Err(if stderr.is_empty() {
         format!("{} failed", cmd.program)
     } else {
@@ -145,15 +233,36 @@ fn system(cmd: &Cmd) -> Result<(), String> {
     })
 }
 
-pub fn in_use<'a>(v: &Volume, jobs: &'a [(String, Vec<PathBuf>)]) -> Vec<&'a str> {
-    jobs.iter()
-        .filter(|(_, paths)| paths.iter().any(|p| p.starts_with(&v.mount)))
-        .map(|(name, _)| name.as_str())
-        .collect()
+/// Runs the program to its end and returns what it wrote to stdout and stderr. One that
+/// takes longer than `most` is ended, and that is an error.
+pub(crate) fn finish(command: &mut Command, most: Duration) -> io::Result<(ExitStatus, [File; 2])> {
+    let mut said = [tempfile::tempfile()?, tempfile::tempfile()?];
+    command.stdout(said[0].try_clone()?);
+    command.stderr(said[1].try_clone()?);
+    let mut family = Family::spawn(command)?;
+    let end = Instant::now() + most;
+    let status = loop {
+        if let Some(status) = family.child.try_wait()? {
+            break status;
+        }
+        if Instant::now() >= end {
+            family.kill();
+            // It can hang in the system, where nothing ends it. So nobody waits for it.
+            thread::spawn(move || family.child.wait());
+            return Err(io::ErrorKind::TimedOut.into());
+        }
+        thread::sleep(Duration::from_millis(25));
+    };
+    for file in &mut said {
+        file.rewind()?;
+    }
+    Ok((status, said))
 }
 
 #[cfg(test)]
 mod tests {
+    use std::path::PathBuf;
+
     use super::*;
 
     fn vol(mount: &str, removable: bool, network: bool) -> Volume {
@@ -230,7 +339,7 @@ mod tests {
         let sync = cmd("sync", &[]);
         assert_eq!(
             plan(&vol("/Volumes/USB", true, false), Os::Mac, None, false),
-            [sync.clone(), cmd("diskutil", &["eject", "/Volumes/USB"])]
+            [cmd("diskutil", &["eject", "/Volumes/USB"])]
         );
         assert_eq!(
             plan(&vol("/Volumes/nas", false, true), Os::Mac, None, false),
@@ -244,7 +353,6 @@ mod tests {
         assert_eq!(
             plan(&usb, Os::Linux, Some("/dev/sdb1"), true),
             [
-                cmd("sync", &[]),
                 cmd("udisksctl", &["unmount", "-b", "/dev/sdb1"]),
                 cmd("udisksctl", &["power-off", "-b", "/dev/sdb1"]),
             ]
@@ -288,7 +396,11 @@ mod tests {
         let plan = plan_here(&vol("/definitely/not/mounted", true, false));
         assert_eq!(
             plan.first().map(|c| c.program.as_str()),
-            Some(if cfg!(windows) { "powershell" } else { "sync" })
+            Some(match Os::current() {
+                Os::Mac => "diskutil",
+                Os::Linux => "sync",
+                Os::Windows => "powershell",
+            })
         );
     }
 
@@ -318,7 +430,9 @@ mod tests {
     }
 
     #[test]
-    fn the_runner_override_replaces_the_system_runner() {
+    fn a_test_reaches_no_real_tool_and_can_set_a_runner() {
+        let none = run(&[cmd("true", &[])]);
+        assert_eq!(none, Err("true does not run in a test".into()));
         set_runner(Some(fail_on_b));
         let ok = run(&[cmd("a", &[])]);
         let err = run(&[cmd("b", &[])]);
@@ -344,19 +458,70 @@ mod tests {
         );
     }
 
+    #[cfg(unix)]
     #[test]
-    fn in_use_names_the_jobs_that_touch_the_volume() {
-        let usb = vol("/media/USB", true, false);
-        let jobs = vec![
-            (
-                "copy a".to_string(),
-                vec![PathBuf::from("/home/a"), PathBuf::from("/media/USB/x")],
-            ),
-            ("copy b".to_string(), vec![PathBuf::from("/home/b")]),
-            ("copy c".to_string(), vec![PathBuf::from("/media/USB")]),
-            ("copy d".to_string(), vec![PathBuf::from("/media/USB2/y")]),
-        ];
-        assert_eq!(in_use(&usb, &jobs), ["copy a", "copy c"]);
-        assert!(in_use(&usb, &[]).is_empty());
+    fn a_tool_that_hangs_is_ended_and_one_that_says_much_is_not() {
+        let marker = tempfile::tempdir().unwrap();
+        let late = marker.path().join("late");
+        let script = format!("sleep 2; touch '{}'", late.display());
+        let started = Instant::now();
+        let hangs = within(&cmd("sh", &["-c", &script]), Duration::from_millis(200));
+        assert_eq!(hangs, Err("The system did not answer in time".into()));
+        assert!(started.elapsed() < Duration::from_millis(1900));
+        thread::sleep(Duration::from_millis(2500));
+        assert!(!late.exists(), "it went on");
+
+        let much = "head -c 300000 /dev/zero | tr '\\0' x >&2; exit 1";
+        let told = system(&cmd("sh", &["-c", much])).unwrap_err();
+        assert_eq!(told.len(), 300_000);
+        assert!(DEADLINE > Duration::from_secs(60));
+    }
+
+    #[test]
+    fn the_program_that_uses_the_disk_is_named_where_the_system_tells() {
+        let told = |program: &str| {
+            format!(
+                "Unmount of disk7 failed: at least one volume could not be unmounted\n\
+                 Unmount was dissented by PID 99260 ({program})\n\
+                 Dissenter parent PPID 99095 (/bin/bash)"
+            )
+        };
+        let words = |name: &str| {
+            format!("{name} still uses it. Close what it has open there, and try again")
+        };
+        assert_eq!(why(&told("/bin/sleep")), words("sleep"));
+        let app = "/Applications/Film (old).app/Contents/MacOS/Film (old)";
+        assert_eq!(why(&told(app)), words("Film (old)"));
+        let nameless = "A program still uses it. Close what is open there, and try again";
+        for told in [
+            &told("kernel")[..],
+            "umount: /media/me/USB: target is busy.",
+            "Error unmounting /dev/sdb1: GDBus.Error:org.freedesktop.UDisks2.Error.DeviceBusy",
+            "The drive is still in use",
+        ] {
+            assert_eq!(why(told), nameless, "{told}");
+        }
+        let other = "umount: /media/me/USB: must be superuser to unmount.";
+        assert_eq!(why(&format!(" {other}\n")), other);
+    }
+
+    #[test]
+    fn a_disk_that_is_only_not_switched_off_blames_no_program() {
+        let udisks = |verb: &str| cmd("udisksctl", &[verb, "-b", "/dev/sdb1"]);
+        let told = "Error powering off drive: Device is busy";
+        assert_eq!(
+            trouble(&udisks("power-off"), told),
+            "The system did not switch it off"
+        );
+        assert!(trouble(&udisks("unmount"), told).starts_with("A program still uses it."));
+    }
+
+    #[test]
+    fn a_folder_is_not_a_mounted_disk() {
+        let root = if cfg!(windows) { "C:\\" } else { "/dev" };
+        assert!(is_mounted(Path::new(root)));
+        assert!(!is_mounted(Path::new("/definitely/not/mounted")));
+        #[cfg(unix)]
+        assert!(!is_mounted(Path::new(env!("CARGO_MANIFEST_DIR"))));
     }
 }

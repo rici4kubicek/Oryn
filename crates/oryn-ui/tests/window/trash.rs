@@ -1,6 +1,7 @@
 use organza::Role;
 use oryn_ui::{
-    Finding, Job, JobRequest, Mode, PlaceGroup, PlaceKind, SidebarPlace, Stamp, Thrown, Work,
+    Ejects, Finding, Job, JobRequest, Mode, PlaceGroup, PlaceKind, SidebarPlace, Stamp, Thrown,
+    Work,
 };
 
 use crate::stage::Stage;
@@ -38,6 +39,7 @@ impl Stage {
                     note: String::new(),
                     room: None,
                     pinned: false,
+                    ejects: Ejects::Never,
                 }],
             }],
         );

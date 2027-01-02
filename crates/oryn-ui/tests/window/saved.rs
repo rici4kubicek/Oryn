@@ -1,7 +1,7 @@
 use organza::{PointerButton, Role};
 use oryn_ui::{
-    Crumb, KnownSearch, Mode, PlaceGroup, PlaceKind, SavedSearch, Search, Searched, SidebarPlace,
-    Work,
+    Crumb, Ejects, KnownSearch, Mode, PlaceGroup, PlaceKind, SavedSearch, Search, Searched,
+    SidebarPlace, Work,
 };
 
 use crate::search::{begin, bring, end, fill, hit, open_panel, panel, tabs, text};
@@ -38,6 +38,7 @@ fn answer(stage: &mut Stage, searches: &[(&str, Search)], trouble: Option<&str>)
         note: String::new(),
         room: None,
         pinned: false,
+        ejects: Ejects::Never,
     };
     let group = PlaceGroup {
         title: "Saved searches".into(),

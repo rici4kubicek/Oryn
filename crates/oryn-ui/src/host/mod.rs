@@ -47,7 +47,7 @@ use work::unfinished;
 pub use organza::Image;
 
 pub use browser::{Browser, home, list};
-pub use drives::{Drives, drives};
+pub use drives::{Drives, Parted, Stick, drives};
 pub use openers::Openers;
 #[cfg(target_os = "macos")]
 pub use organza_macos::PageAlloc;

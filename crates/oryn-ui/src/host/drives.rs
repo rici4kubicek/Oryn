@@ -1,17 +1,49 @@
 use std::collections::BTreeSet;
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::thread;
 use std::time::{Duration, Instant};
 
+use oryn_words::translated;
+
 use super::browser::{Answer, Outbox};
-use crate::Disk;
+use super::work::BROKEN;
+use crate::{Disk, Ejects};
 
 const REST: Duration = Duration::from_secs(10);
+/// How long the shell of the terminal and the programs behind a preview have to leave a disk.
+const PARTING: Duration = Duration::from_millis(500);
 
 pub trait Drives: Send + Sync {
     fn list(&self) -> Vec<(String, PathBuf)>;
 
     fn room(&self, drive: &Path) -> Option<Disk>;
+
+    /// The drives that can be taken out.
+    fn ejectable(&self) -> Vec<Stick>;
+
+    /// Ejects the drive, if it is still the same one. It forces nothing, and may take a
+    /// while.
+    fn eject(&self, stick: &Stick) -> Parted;
+}
+
+/// A drive that can be taken out.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Stick {
+    pub path: PathBuf,
+    /// All drives of the same disk that go with it, and itself.
+    pub parts: Vec<PathBuf>,
+    /// Another drive at the same path has another one.
+    pub id: String,
+}
+
+/// How an eject ended.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Parted {
+    /// The parts that are not there any more. After an error some can be gone too.
+    pub gone: Vec<PathBuf>,
+    pub done: Result<(), String>,
 }
 
 pub fn drives() -> Vec<(String, PathBuf)> {
@@ -24,6 +56,7 @@ pub(super) struct Drive {
     pub name: String,
     pub path: PathBuf,
     pub room: Option<Disk>,
+    stick: Option<Stick>,
 }
 
 pub(super) struct Board {
@@ -33,18 +66,29 @@ pub(super) struct Board {
     listing: bool,
     looked: Option<Instant>,
     stale: bool,
+    /// Whether to ask anew which drives can be taken out.
+    asks_sticks: bool,
+    /// The drives that are being ejected, with their names.
+    leaving: Vec<(String, Stick)>,
 }
 
 impl Board {
     pub fn new(name: String, path: PathBuf) -> Board {
-        let room = None;
+        let drive = Drive {
+            name,
+            path,
+            room: None,
+            stick: None,
+        };
         Board {
             source: None,
-            known: vec![Drive { name, path, room }],
+            known: vec![drive],
             asked: BTreeSet::new(),
             listing: false,
             looked: None,
             stale: false,
+            asks_sticks: true,
+            leaving: Vec::new(),
         }
     }
 
@@ -97,8 +141,12 @@ impl Board {
         let known = drives.into_iter().map(|(name, path)| {
             let mut same = old.iter().filter(|old| old.name == name);
             let same = same.find(|old| old.path == path);
-            let room = same.and_then(|old| old.room);
-            Drive { name, path, room }
+            Drive {
+                room: same.and_then(|old| old.room),
+                stick: same.and_then(|old| old.stick.clone()),
+                name,
+                path,
+            }
         });
         self.known = known.collect();
         for drive in 0..self.known.len() {
@@ -107,7 +155,74 @@ impl Board {
                 self.ask(outbox, drive);
             }
         }
+        let paths =
+            |drives: &[Drive]| -> Vec<_> { drives.iter().map(|d| d.path.clone()).collect() };
+        self.asks_sticks |= paths(&old) != paths(&self.known);
+        if let Some(source) = self.source.clone()
+            && std::mem::take(&mut self.asks_sticks)
+        {
+            // Apart from the list, which does not wait for it.
+            outbox.start(move |_| Answer::Ejectable(source.ejectable()));
+        }
         self.known != old
+    }
+
+    pub fn can_eject(&mut self, sticks: &[Stick]) {
+        for drive in &mut self.known {
+            let mut sticks = sticks.iter();
+            drive.stick = sticks.find(|stick| stick.path == drive.path).cloned();
+        }
+    }
+
+    pub fn ejects(&self, drive: &Drive) -> Ejects {
+        let mut leaving = self.leaving.iter();
+        match &drive.stick {
+            _ if leaving.any(|(_, stick)| stick.parts.contains(&drive.path)) => Ejects::Now,
+            Some(_) => Ejects::Can,
+            None => Ejects::Never,
+        }
+    }
+
+    /// The drive with its name, if it can be ejected and is not being ejected yet.
+    pub fn to_eject(&self, path: &Path) -> Option<(String, Stick)> {
+        let mut drives = self.known.iter();
+        let drive = drives.find(|drive| drive.path == path && self.ejects(drive) == Ejects::Can)?;
+        Some((drive.name.clone(), drive.stick.clone()?))
+    }
+
+    pub fn eject(&mut self, outbox: &Outbox, name: String, stick: Stick) {
+        let Some(source) = self.source.clone() else {
+            return;
+        };
+        self.leaving.push((name.clone(), stick.clone()));
+        outbox.start(move |_| {
+            thread::sleep(PARTING);
+            let parted = catch_unwind(AssertUnwindSafe(|| source.eject(&stick)));
+            let parted = parted.unwrap_or_else(|_| Parted {
+                gone: Vec::new(),
+                done: Err(translated(BROKEN).into()),
+            });
+            Answer::Ejected(name, stick, parted)
+        });
+    }
+
+    pub fn ejected(&mut self, stick: &Stick, gone: &[PathBuf]) {
+        self.leaving.retain(|(_, leaving)| leaving != stick);
+        self.known.retain(|drive| !gone.contains(&drive.path));
+        self.asks_sticks = true;
+        self.look_at_once();
+    }
+
+    /// The name of a drive that is being ejected, if its parts are what `meets` asks for.
+    pub fn leaving(&self, meets: impl Fn(&[PathBuf]) -> bool) -> Option<&str> {
+        let mut leaving = self.leaving.iter();
+        let (name, _) = leaving.find(|(_, stick)| meets(&stick.parts))?;
+        Some(name)
+    }
+
+    /// The name of the drive that `path` is on, if it is being ejected.
+    pub fn leaving_with(&self, path: &Path) -> Option<&str> {
+        self.leaving(|parts| parts.iter().any(|part| path.starts_with(part)))
     }
 
     pub fn measured(&mut self, path: &Path, room: Option<Disk>) -> bool {

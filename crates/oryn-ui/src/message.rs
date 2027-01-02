@@ -69,6 +69,12 @@ pub(crate) enum Message {
         path: Location,
         at: Point,
     },
+    DiskMenu {
+        path: Location,
+        at: Point,
+    },
+    /// Eject this disk, or the one that the open folder is on.
+    Eject(Option<Location>),
     TogglePanes,
     Activate(NodeId),
     InPane(NodeId, Box<Message>),
@@ -366,6 +372,7 @@ impl Message {
                 Message::Open
                     | Message::QuickView
                     | Message::ShowInFolder
+                    | Message::Eject(None)
                     | Message::Copy { .. }
                     | Message::Send { .. }
             )

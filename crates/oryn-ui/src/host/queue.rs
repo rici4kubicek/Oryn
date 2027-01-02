@@ -1,3 +1,4 @@
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
@@ -112,6 +113,17 @@ impl Queue {
     pub fn waiting(&self) -> usize {
         let line = self.line();
         line.tickets.iter().filter(|ticket| ticket.waits).count()
+    }
+
+    /// The first work in one of the folders, and that it is there. Or one that does not
+    /// know yet where it will work.
+    pub fn works_in(&self, folders: &[PathBuf]) -> Option<(u64, bool)> {
+        let line = self.line();
+        let tickets = || line.tickets.iter().filter(|ticket| !ticket.ended);
+        let reach = |ticket: &&Ticket| ticket.reach.as_ref().is_some_and(|r| r.touches(folders));
+        let known = tickets().find(reach).map(|ticket| (ticket.number, true));
+        let unknown = || tickets().find(|ticket| ticket.reach.is_none());
+        known.or_else(|| unknown().map(|ticket| (ticket.number, false)))
     }
 
     pub fn close(&self) {

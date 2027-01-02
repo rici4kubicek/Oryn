@@ -156,9 +156,11 @@ const PSEUDO_ROOTS: [&str; 6] = ["/System/Volumes", "/proc", "/sys", "/dev", "/r
 pub fn real_volumes(vols: Vec<Volume>) -> Vec<Volume> {
     let mut kept: Vec<Volume> = Vec::new();
     for vol in vols {
-        let pseudo = PSEUDO_ROOTS
-            .iter()
-            .any(|root| vol.mount.starts_with(Path::new(root)));
+        // Some Linux systems put the disks of the user there.
+        let pseudo = !vol.mount.starts_with("/run/media")
+            && PSEUDO_ROOTS
+                .iter()
+                .any(|root| vol.mount.starts_with(Path::new(root)));
         let seen = kept.iter().any(|k| k.mount == vol.mount);
         if vol.total > 0 && !pseudo && !seen {
             kept.push(vol);
@@ -212,12 +214,13 @@ mod tests {
             vol("/run/user/1000", 100),
             vol("/snap/core/1", 100),
             vol("/Volumes/Backup", 100),
+            vol("/run/media/me/USB", 100),
             vol("/empty", 0),
         ]);
         let mounts: Vec<_> = kept.iter().map(|v| v.mount.clone()).collect();
         assert_eq!(
             mounts,
-            [PathBuf::from("/"), PathBuf::from("/Volumes/Backup")]
+            ["/", "/Volumes/Backup", "/run/media/me/USB"].map(PathBuf::from)
         );
     }
 

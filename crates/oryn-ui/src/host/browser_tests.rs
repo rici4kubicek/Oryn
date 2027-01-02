@@ -7,6 +7,7 @@ use organza::{AccessNode, AccessValue, EditCommand, Event, Role, div, size};
 
 use super::super::shed;
 use super::super::state::State;
+use super::super::work::tests::Room;
 use super::super::{CheckCopies, Drives, Started, Step, Tagged};
 use super::*;
 use crate::location::tests::far;
@@ -168,8 +169,14 @@ impl Desk {
     }
 }
 
+fn no_drives() -> Board {
+    let mut board = Board::new(String::new(), PathBuf::new());
+    board.known.clear();
+    board
+}
+
 fn pinned(pins: Option<&[PathBuf]>) -> Vec<(PlaceKind, String)> {
-    let groups = places(pins, &[], &[], &[], &[]).into_iter();
+    let groups = places(pins, &no_drives(), &[], &[], &[]).into_iter();
     let pinned = groups.filter(|group| group.title == "Favourites");
     let pinned = pinned.flat_map(|group| group.places);
     pinned.map(|p| (p.kind, p.label)).collect()
@@ -204,7 +211,7 @@ fn the_folders_that_are_pinned_stand_in_place_of_the_usual_ones() {
 
 #[test]
 fn a_user_who_took_all_folders_out_gets_none() {
-    let drives = Board::new("A disk".into(), "/".into()).known;
+    let drives = Board::new("A disk".into(), "/".into());
     let groups = places(Some(&[]), &drives, &[], &[], &[]);
     let titles: Vec<&str> = groups.iter().map(|group| &group.title[..]).collect();
     assert_eq!(titles, ["", "Disks and servers", ""]);
@@ -247,6 +254,14 @@ impl Drives for Counted {
 
     fn room(&self, _: &Path) -> Option<Disk> {
         None
+    }
+
+    fn ejectable(&self) -> Vec<Stick> {
+        Vec::new()
+    }
+
+    fn eject(&self, _: &Stick) -> Parted {
+        unreachable!()
     }
 }
 
@@ -319,6 +334,14 @@ impl Drives for OneDrive {
         let free = self.0.fetch_add(1, Ordering::SeqCst) as u64 + 1;
         let (free, total) = (free * 1_000_000_000, 9_000_000_000);
         Some(Disk { free, total })
+    }
+
+    fn ejectable(&self) -> Vec<Stick> {
+        Vec::new()
+    }
+
+    fn eject(&self, _: &Stick) -> Parted {
+        unreachable!()
     }
 }
 
@@ -575,7 +598,7 @@ fn the_sidebar_shows_the_tags_that_some_file_has() {
     let list = vec![tag("Red", 1), tag("Green", 2), tag("Blue", 3)];
     let names = ["Blue".to_string(), "Red".to_string()];
     let tags = Tags::new(list, [("/a", &names[..]), ("/b", &names[..1])]);
-    let mut groups = places(None, &[], &[], &tags.used(), &[SideGroup::Trash]);
+    let mut groups = places(None, &no_drives(), &[], &tags.used(), &[SideGroup::Trash]);
     let last = groups.pop().expect("a group");
     assert_eq!(last.title, "Tags");
     let shown = last
@@ -1537,7 +1560,7 @@ fn files_go_into_a_folder_that_cannot_be_read() {
 
 #[test]
 fn a_window_opens_with_the_panes_of_the_one_before() {
-    let (root, [left, right]) = folders("again", ["left", "right"]);
+    let (root, [left, right]) = folders("panes-again", ["left", "right"]);
     std::fs::write(Path::new(&left).join("in the left"), "").expect("a file");
     std::fs::write(Path::new(&right).join("in the right"), "").expect("a file");
     std::fs::write(Path::new(&left).join(".dot in the left"), "").expect("a file");
@@ -3865,4 +3888,313 @@ fn a_server_that_hangs_holds_up_nothing_and_is_given_up() {
     desk.frame();
     assert!(stopped.load(Ordering::Relaxed), "the host was told to stop");
     assert!(!desk.shows("there.txt"));
+}
+
+/// A disk that can be taken out, with a second part. It answers as often as `says` has
+/// an answer.
+struct Usb {
+    stick: Stick,
+    says: Mutex<std::sync::mpsc::Receiver<Parted>>,
+    calls: AtomicUsize,
+}
+
+impl Drives for Usb {
+    fn list(&self) -> Vec<(String, PathBuf)> {
+        let parts = self.stick.parts.iter();
+        parts.map(|part| (name_of(part), part.clone())).collect()
+    }
+
+    fn room(&self, _: &Path) -> Option<Disk> {
+        None
+    }
+
+    fn ejectable(&self) -> Vec<Stick> {
+        vec![self.stick.clone()]
+    }
+
+    fn eject(&self, stick: &Stick) -> Parted {
+        assert_eq!(*stick, self.stick);
+        self.calls.fetch_add(1, Ordering::SeqCst);
+        self.says.lock().unwrap().recv().expect("an answer")
+    }
+}
+
+fn name_of(path: &Path) -> String {
+    path.file_name().unwrap().to_string_lossy().into_owned()
+}
+
+/// A window with a disk that has the two parts Usb and Second.
+struct Eject {
+    desk: Desk,
+    room: Room,
+    usb: Arc<Usb>,
+    answer: Sender<Parted>,
+}
+
+impl Eject {
+    /// Opens the folder that is at `folder` in the room.
+    fn new(folder: &str) -> Eject {
+        let room = Room::new(&[
+            "Usb/films/a.txt",
+            "Usb/a.txt",
+            "Second/b.txt",
+            "Else/c.txt",
+            "a.txt",
+        ]);
+        let (answer, says) = channel();
+        let usb = Arc::new(Usb {
+            stick: Stick {
+                path: room.at("Usb"),
+                parts: vec![room.at("Usb"), room.at("Second")],
+                id: "one".into(),
+            },
+            says: Mutex::new(says),
+            calls: AtomicUsize::new(0),
+        });
+        let mut desk = Desk::with(&room.at(folder), FileView::default());
+        let start = Start {
+            drives: Some(usb.clone()),
+            read: Some(Arc::new(|_, _| Err("It is read".into()))),
+            find: Some(Box::new(|_| Ok(Box::new(|_, _| Searched::default())))),
+            ..Start::default()
+        };
+        desk.browser.begin(&mut desk.ui, start);
+        let mut eject = Eject {
+            desk,
+            room,
+            usb,
+            answer,
+        };
+        eject.until("it can be ejected", Eject::can);
+        eject
+    }
+
+    fn until(&mut self, what: &str, is: impl Fn(&Eject) -> bool) {
+        let end = Instant::now() + Duration::from_secs(20);
+        while !is(self) {
+            assert!(Instant::now() < end, "{what}: {:?}", self.desk.labels());
+            thread::sleep(Duration::from_millis(2));
+            self.desk.frame();
+        }
+    }
+
+    fn can(&self) -> bool {
+        let drives = &self.desk.browser.drives;
+        drives.to_eject(&self.usb.stick.path).is_some()
+    }
+
+    fn work(&mut self, work: Work) {
+        self.desk.browser.work(&mut self.desk.ui, work);
+        self.desk.frame();
+    }
+
+    fn eject(&mut self) {
+        self.work(Work::Eject(self.usb.stick.path.clone()));
+    }
+
+    fn ends(&self, gone: &[&str], done: Result<(), &str>) {
+        let gone = self.room.paths(gone);
+        let done = done.map_err(String::from);
+        self.answer.send(Parted { gone, done }).unwrap();
+    }
+
+    fn calls(&self) -> usize {
+        self.usb.calls.load(Ordering::SeqCst)
+    }
+
+    fn watches(&self, part: &str) -> bool {
+        let part = self.room.at(part);
+        let mut watched = self.desk.browser.watched.iter();
+        watched.any(|w| Path::new(&w.path).starts_with(&part))
+    }
+
+    fn opens(&self, part: &str) -> bool {
+        let part = self.room.at(part);
+        let mut open = self.desk.browser.window.folders();
+        open.any(|path| Path::new(path).starts_with(&part))
+    }
+}
+
+#[test]
+fn a_disk_is_let_go_and_ejected_once_or_the_window_says_why_not() {
+    for open in ["Usb/films", "Second"] {
+        let mut eject = Eject::new(open);
+        eject.until("the folder is watched", |eject| eject.watches(open));
+        eject.eject();
+        eject.eject();
+        assert!(eject.desk.shows("Ejecting Usb…") && !eject.watches(open));
+        eject.ends(&[], Err("zsh still uses it"));
+        let why = "Usb cannot be ejected. zsh still uses it";
+        eject.desk.wait_for(why);
+        assert_eq!(eject.calls(), 1);
+        eject.until("the folder is watched again", |eject| eject.watches(open));
+
+        eject.until("it can be ejected again", Eject::can);
+        eject.eject();
+        eject.ends(&["Usb", "Second"], Ok(()));
+        eject.desk.wait_for("Usb is ejected");
+        assert_eq!(eject.calls(), 2);
+        eject.until("another folder is open", |eject| !eject.opens(open));
+    }
+}
+
+#[test]
+fn a_part_that_is_gone_after_an_error_is_left_and_the_other_one_stays() {
+    let mut eject = Eject::new("Usb/films");
+    eject.eject();
+    eject.ends(&["Usb"], Err("zsh still uses it"));
+    eject.desk.wait_for(
+        "Usb is disconnected, but do not pull the disk out yet, as another part of it may still be in use. zsh still uses it",
+    );
+    eject.until("another folder is open", |eject| !eject.opens("Usb"));
+
+    let mut eject = Eject::new("Second");
+    eject.eject();
+    eject.ends(&["Usb"], Err("zsh still uses it"));
+    eject.desk.wait_for("Usb is disconnected");
+    eject.until("the folder is watched again", |eject| {
+        eject.watches("Second")
+    });
+    assert!(eject.opens("Second"));
+}
+
+#[test]
+fn a_disk_that_oryn_works_on_is_not_ejected_and_the_work_is_named() {
+    for part in ["Usb", "Second"] {
+        let mut eject = Eject::new("");
+        // It waits for an answer, as the disk has such a file.
+        eject.room.write(&format!("{part}/a.txt"), "old");
+        let put = eject.room.put(&["a.txt"], part, false);
+        eject.desk.browser.start(put);
+        let touches = |eject: &Eject| {
+            let worker = eject.desk.browser.worker.as_ref().unwrap();
+            let work = worker.works_in(&eject.usb.stick.parts);
+            work.is_some_and(|(_, known)| known)
+        };
+        let end = Instant::now() + Duration::from_secs(20);
+        while !touches(&eject) {
+            assert!(Instant::now() < end, "nobody knows where the copy goes");
+        }
+        // Without a frame, as the question would cover the words.
+        let (browser, ui) = (&mut eject.desk.browser, &mut eject.desk.ui);
+        browser.work(ui, Work::Eject(eject.room.at("Usb")));
+        ui.prepare();
+        let words = "Usb is not ejected, as Oryn still works there. Cop";
+        assert!(eject.desk.shows(words), "{:?}", eject.desk.labels());
+        assert_eq!(eject.calls(), 0);
+        assert!(eject.can());
+    }
+}
+
+#[test]
+fn nothing_starts_on_a_disk_that_is_being_ejected() {
+    let mut eject = Eject::new("");
+    let at = |eject: &Eject, path: &str| Location::from(eject.room.at(path));
+    let make = |folder| Work::NewFolder {
+        folder,
+        name: "New".into(),
+    };
+    let made = make(at(&eject, "Second"));
+    eject.work(made.clone());
+    eject.desk.wait_for("Made the folder New");
+    eject.eject();
+    let refused = "Usb is being ejected, so this does not start";
+    for work in [Work::Undo(None), make(at(&eject, "Usb"))] {
+        eject.work(work);
+        assert!(eject.desk.shows(refused), "{:?}", eject.desk.labels());
+        eject.desk.browser.window.say(&mut eject.desk.ui, "");
+        eject.desk.frame();
+    }
+    assert!(eject.room.at("Second/New").exists());
+    assert!(!eject.room.at("Usb/New").exists());
+
+    let reads = [
+        ("Usb/films", "a.txt", false),
+        ("", "Usb", false),
+        ("", "a.txt", true),
+        ("Else", "c.txt", true),
+    ];
+    for (folder, file, starts) in reads {
+        eject.desk.browser.read(ReadRequest {
+            ticket: 1,
+            folder: at(&eject, folder),
+            file: file.into(),
+            way: crate::Way::Whole,
+            room: (1, 1),
+        });
+        let answer = loop {
+            let answer = eject.desk.browser.answers.recv().expect("an answer");
+            if let Answer::Read(_, answer) = answer {
+                break answer.err().expect("no file is read here");
+            }
+        };
+        assert_eq!(answer != refused, starts, "{answer}");
+    }
+
+    let elsewhere = make(at(&eject, "Else"));
+    eject.work(elsewhere);
+    eject.desk.wait_for("Made the folder New");
+    eject.ends(&[], Err("no"));
+    eject.until("it can be ejected again", Eject::can);
+    eject.work(make(at(&eject, "Usb")));
+    eject.until("it works there again", |eject| {
+        eject.room.at("Usb/New").exists()
+    });
+}
+
+#[test]
+fn no_search_starts_that_goes_through_a_disk_that_is_being_ejected() {
+    for (folder, leaves) in [("Usb/films", true), ("", true), ("Usb/films", false)] {
+        let mut eject = Eject::new(folder);
+        eject.desk.wait_for("a.txt");
+        if leaves {
+            eject.eject();
+        }
+        eject.desk.press("cmd-p");
+        let words = "Show the files of all folders below".into();
+        eject.desk.ui.edit(EditCommand::Insert(words));
+        eject.desk.frame();
+        eject.desk.ui.edit(EditCommand::Enter);
+        eject.desk.frame();
+        eject.desk.frame();
+        let refused = eject
+            .desk
+            .shows("Usb is being ejected, so this does not start");
+        assert_eq!(refused, leaves, "{folder}: {:?}", eject.desk.labels());
+        assert_eq!(eject.desk.shows("All files in"), !leaves, "{folder}");
+    }
+}
+
+#[test]
+fn only_pictures_on_a_disk_that_is_being_ejected_wait_and_go_on_if_it_stays() {
+    let mut eject = Eject::new("");
+    eject.desk.browser.making_most = 0;
+    eject.eject();
+    let next = |eject: &mut Eject, folder: &str, file: &str| {
+        eject.room.write(&format!("{folder}/{file}"), "no picture");
+        eject.desk.browser.window.visit(eject.room.at(folder));
+        eject.desk.wait_for(file);
+        eject.desk.frame();
+        let asked = eject.desk.browser.next_picture();
+        asked.map(|request| request.file)
+    };
+    assert_eq!(next(&mut eject, "Second", "held.png"), None);
+    assert_eq!(next(&mut eject, "Else", "p.png"), Some("p.png".into()));
+    assert!(eject.desk.browser.next_picture().is_none());
+    eject.ends(&[], Err("no"));
+    eject.until("it can be ejected again", Eject::can);
+    let held = eject.desk.browser.next_picture().expect("it goes on");
+    assert_eq!(held.file, "held.png");
+}
+
+#[test]
+fn a_fault_while_a_disk_is_ejected_does_not_leave_it_so() {
+    let mut eject = Eject::new("Usb");
+    // Without an answer the eject panics.
+    eject.answer = channel().0;
+    eject.eject();
+    eject
+        .desk
+        .wait_for("Usb cannot be ejected. It was not finished");
+    eject.until("it can be ejected again", Eject::can);
 }

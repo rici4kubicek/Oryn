@@ -4,6 +4,7 @@ use organza::Ui;
 use oryn_words::{tr, translated};
 
 use super::Window;
+use super::eject::meets;
 use super::jobs::can_change;
 use super::pane::Pane;
 use crate::changes::ChangesDialog;
@@ -218,12 +219,19 @@ impl Window {
     }
 
     pub(super) fn begin_counts(&mut self) {
-        let always = self.settings.folder_sizes;
+        let (always, leaving) = (self.settings.folder_sizes, self.leaving.clone());
+        let goes = |open: &Open| meets(&leaving, open.root());
+        for tab in self.panes_mut().flat_map(|pane| &mut pane.tabs) {
+            if goes(&tab.open) {
+                tab.open.sizes.pause();
+            }
+        }
         let panes = std::iter::once(&mut self.pane).chain(&mut self.other);
         for pane in panes.filter(|pane| pane.shown) {
             let always = always && pane.view.mode == Mode::List;
             let open = pane.open_mut();
             if can_look(open)
+                && !goes(open)
                 && let Some(request) = open.begin_count(&mut self.lists.ticket, always)
             {
                 self.jobs.counts.push_back(request);

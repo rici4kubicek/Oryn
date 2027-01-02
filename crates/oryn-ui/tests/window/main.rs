@@ -8,6 +8,7 @@ mod documents;
 mod drag;
 mod drives;
 mod edit;
+mod eject;
 mod files;
 mod folder_views;
 mod folders;

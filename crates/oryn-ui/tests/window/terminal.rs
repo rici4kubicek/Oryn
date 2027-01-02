@@ -14,12 +14,12 @@ type End = Box<dyn Fn(&mut Ui, Option<String>)>;
 type Closes = Box<dyn Fn(&Key) -> bool>;
 
 #[derive(Default)]
-struct Pretended {
+pub struct Pretended {
     worn: RefCell<Vec<organza::Color>>,
     started: RefCell<Vec<Option<PathBuf>>>,
     went: RefCell<Vec<PathBuf>>,
     typed: RefCell<String>,
-    waits: Cell<bool>,
+    pub waits: Cell<bool>,
     runs: Cell<bool>,
     end: RefCell<Option<End>>,
     closes: RefCell<Option<Closes>>,
@@ -74,7 +74,7 @@ fn stage() -> (Stage, Rc<Pretended>) {
     offered(Stage::new(Mode::List))
 }
 
-fn offered(mut stage: Stage) -> (Stage, Rc<Pretended>) {
+pub fn offered(mut stage: Stage) -> (Stage, Rc<Pretended>) {
     let shell = Rc::new(Pretended::default());
     let computer = Rc::new(Computer(shell.clone()));
     stage.window.offer_terminal(&mut stage.ui, computer);
@@ -82,7 +82,7 @@ fn offered(mut stage: Stage) -> (Stage, Rc<Pretended>) {
     (stage, shell)
 }
 
-fn toggle(stage: &mut Stage) {
+pub fn toggle(stage: &mut Stage) {
     assert!(stage.send_key("f9"));
     stage.settle();
 }
@@ -96,7 +96,7 @@ fn visit(stage: &mut Stage, folder: &str) {
     stage.settle();
 }
 
-fn went(shell: &Pretended) -> Vec<String> {
+pub fn went(shell: &Pretended) -> Vec<String> {
     let went = shell.went.take().into_iter();
     went.map(|path| path.to_string_lossy().into()).collect()
 }

@@ -250,6 +250,14 @@ impl Reach {
         }
     }
 
+    /// Whether it has something to do with one of the folders, with what is in them, or
+    /// with a whole folder that they are in.
+    pub fn touches(&self, folders: &[PathBuf]) -> bool {
+        let folders = Paths::of(folders.iter().map(PathBuf::as_path));
+        let mut all = [&self.reads, &self.adds, &self.writes].into_iter();
+        all.any(|paths| paths.meets(&folders))
+    }
+
     pub fn meets(&self, other: &Reach) -> bool {
         let one_way = |a: &Reach, b: &Reach| {
             a.writes.meets(&b.reads) || a.writes.meets(&b.adds) || a.reads.is_within(&b.adds)

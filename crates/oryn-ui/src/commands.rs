@@ -545,6 +545,13 @@ pub(crate) const COMMANDS: &[Command] = &[
         || Message::OpenGit,
     ),
     command(
+        "EjectDrive",
+        later!("Eject the disk"),
+        Glyph::Disk,
+        &[],
+        || Message::Eject(None),
+    ),
+    command(
         "ShowTrash",
         if WINDOWS {
             later!("Show the Recycle Bin")

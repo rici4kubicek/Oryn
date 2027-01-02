@@ -289,6 +289,10 @@ pub(crate) fn place(kit: &Kit, path: Location) -> Menu {
     Menu::new(tr!("Favourite")).item(favourite_item(kit, true, Some(Place::At(path))))
 }
 
+pub(crate) fn disk(kit: &Kit, path: Location) -> Menu {
+    Menu::new(tr!("Disk")).item(item(kit, tr!("Eject"), Message::Eject(Some(path))))
+}
+
 pub(crate) fn tab(
     kit: &Kit,
     index: Option<usize>,

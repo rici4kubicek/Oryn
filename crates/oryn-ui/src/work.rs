@@ -270,6 +270,14 @@ pub enum Work {
     ///
     /// [`Window::set_settings`]: crate::Window::set_settings
     Set(Setting),
+    /// Eject the disk at this path. The host has the window let go of it first, with
+    /// [`Window::let_go`], and tells it how that ended, with [`Window::leave`] or
+    /// [`Window::stay`].
+    ///
+    /// [`Window::let_go`]: crate::Window::let_go
+    /// [`Window::leave`]: crate::Window::leave
+    /// [`Window::stay`]: crate::Window::stay
+    Eject(PathBuf),
     /// Look for the programs that can compare files. The host answers with
     /// [`Window::set_comparers`].
     ///
@@ -332,6 +340,7 @@ impl Work {
             Work::PasteAsFile(path)
             | Work::FindTarget { link: path, .. }
             | Work::Split { file: path, .. }
+            | Work::Eject(path)
             | Work::Join(path) => unknown(path.is_absolute()),
             Work::Compare(files) => files.iter().find_map(|file| trouble(&file.location())),
             Work::TrashSpares(spares) => {

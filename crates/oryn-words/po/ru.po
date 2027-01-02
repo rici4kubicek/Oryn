@@ -306,6 +306,22 @@ msgstr "Текста больше 10 МБ, начиная с {name}"
 msgid "{name} cannot be read: {why}"
 msgstr "{name}: не удалось прочитать, {why}"
 
+#: crates/oryn-core/src/eject.rs
+msgid "The system did not switch it off"
+msgstr "Система его не отключила"
+
+#: crates/oryn-core/src/eject.rs
+msgid "{program} still uses it. Close what it has open there, and try again"
+msgstr "Его ещё использует программа {program}. Закройте то, что в ней открыто с этого диска, и попробуйте снова"
+
+#: crates/oryn-core/src/eject.rs
+msgid "A program still uses it. Close what is open there, and try again"
+msgstr "Его ещё использует какая-то программа. Закройте то, что открыто с этого диска, и попробуйте снова"
+
+#: crates/oryn-core/src/eject.rs
+msgid "The system did not answer in time"
+msgstr "Система не ответила вовремя"
+
 #: crates/oryn-core/src/folder_compare.rs
 msgid "it is the same folder on both sides"
 msgstr "с обеих сторон одна и та же папка"
@@ -872,6 +888,14 @@ msgstr "Такого дня нет"
 #: crates/oryn-core/src/set_date.rs
 msgid "There is no such time that day, as the clock is put forward"
 msgstr "В этот день такого времени нет: часы переводят вперёд"
+
+#: crates/oryn-core/src/sticks.rs
+msgid "The system does not tell about this disk now. Try again"
+msgstr "Система сейчас ничего не сообщает об этом диске. Попробуйте снова"
+
+#: crates/oryn-core/src/sticks.rs
+msgid "The disk there has changed. Try again"
+msgstr "Диск там изменился. Попробуйте снова"
 
 #: crates/oryn-core/src/text_file.rs
 msgid "This is not a file that can be changed here"
@@ -1708,6 +1732,10 @@ msgid "Git…"
 msgstr "Git…"
 
 #: crates/oryn-ui/src/commands.rs
+msgid "Eject the disk"
+msgstr "Извлечь диск"
+
+#: crates/oryn-ui/src/commands.rs
 msgid "Show the Recycle Bin"
 msgstr "Показать Корзину"
 
@@ -2529,6 +2557,34 @@ msgid "The tags stay as they were. {why}"
 msgstr "Теги остались прежними. {why}"
 
 #: crates/oryn-ui/src/host/browser.rs
+msgid "{name} is not ejected, as Oryn still works there. {work}"
+msgstr "Диск {name} не извлечён, потому что Oryn ещё работает с ним. {work}"
+
+#: crates/oryn-ui/src/host/browser.rs
+msgid "{name} is not ejected, as some work in Oryn still waits. {work}"
+msgstr "Диск {name} не извлечён, потому что в Oryn ещё ждёт какая-то работа. {work}"
+
+#: crates/oryn-ui/src/host/browser.rs
+msgid "{name} is not ejected, as the terminal was opened in a folder there and cannot leave it now. End what runs in it, or type exit"
+msgstr "Диск {name} не извлечён, потому что терминал был открыт в его папке и сейчас не может из неё выйти. Завершите то, что в нём запущено, или введите exit"
+
+#: crates/oryn-ui/src/host/browser.rs
+msgid "Ejecting {name}…"
+msgstr "Извлекается диск {name}…"
+
+#: crates/oryn-ui/src/host/browser.rs
+msgid "{name} is ejected"
+msgstr "Диск {name} извлечён"
+
+#: crates/oryn-ui/src/host/browser.rs
+msgid "{name} is disconnected, but do not pull the disk out yet, as another part of it may still be in use. {why}"
+msgstr "{name} отключён, но пока не вынимайте диск: другая его часть, возможно, ещё используется. {why}"
+
+#: crates/oryn-ui/src/host/browser.rs
+msgid "{name} cannot be ejected. {why}"
+msgstr "Не удалось извлечь диск {name}. {why}"
+
+#: crates/oryn-ui/src/host/browser.rs
 msgid "Cannot open {what}: {why}"
 msgstr "Не удалось открыть {what}: {why}"
 
@@ -2622,6 +2678,10 @@ msgstr "Файловая система"
 #: crates/oryn-ui/src/host/browser.rs
 msgid "Recent"
 msgstr "Недавнее"
+
+#: crates/oryn-ui/src/host/browser.rs
+msgid "{name} is being ejected, so this does not start"
+msgstr "Диск {name} сейчас извлекается, поэтому это не запущено"
 
 #: crates/oryn-ui/src/host/browser.rs
 msgid "Home"
@@ -3643,6 +3703,14 @@ msgstr "Удалить…"
 #: crates/oryn-ui/src/menus.rs
 msgid "Favourite"
 msgstr "Избранная папка"
+
+#: crates/oryn-ui/src/menus.rs
+msgid "Disk"
+msgstr "Диск"
+
+#: crates/oryn-ui/src/menus.rs
+msgid "Eject"
+msgstr "Извлечь"
 
 #: crates/oryn-ui/src/menus.rs
 msgid "Tab"
@@ -5098,6 +5166,10 @@ msgstr "Корзина"
 #: crates/oryn-ui/src/sidebar.rs
 msgid "{free} free of {total}"
 msgstr "Свободно {free} из {total}"
+
+#: crates/oryn-ui/src/sidebar.rs
+msgid "Ejecting…"
+msgstr "Извлекается…"
 
 #: crates/oryn-ui/src/sidebar.rs
 msgid "Hide sidebar"

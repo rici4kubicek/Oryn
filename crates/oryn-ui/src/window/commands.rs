@@ -117,6 +117,7 @@ impl Window {
             Message::SplitFile => utility::single_file(open).is_some(),
             Message::JoinFiles => utility::single_file(open).is_some_and(is_first_part),
             Message::Run(_) => open.is_folder(),
+            Message::Eject(None) => self.disk_to_eject().is_some(),
             Message::OpenPalette { folders } => *folders,
             _ => true,
         }

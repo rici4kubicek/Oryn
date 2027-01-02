@@ -163,3 +163,18 @@ fn work_that_has_ended_holds_the_next_one_until_it_is_told() {
         assert_eq!(heard.recv_timeout(LONG), Ok(true));
     });
 }
+
+#[test]
+fn work_without_a_known_place_is_told_apart_and_comes_last() {
+    let queue = Queue::default();
+    let disks = ["/usb".into(), "/second".into()];
+    assert_eq!(queue.works_in(&disks), None);
+    let waits = join(&queue, true);
+    assert_eq!(queue.works_in(&disks), Some((waits.number, false)));
+    let works = join(&queue, true);
+    works.claim(Reach::of(&Task::Delete(vec!["/second/a".into()])));
+    assert_eq!(queue.works_in(&disks), Some((works.number, true)));
+    works.end();
+    waits.claim(Reach::of(&Task::Delete(vec!["/home/a".into()])));
+    assert_eq!(queue.works_in(&disks), None);
+}

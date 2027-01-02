@@ -3,6 +3,7 @@ mod closed;
 mod columns;
 mod commands;
 mod edit;
+mod eject;
 mod git;
 mod jobs;
 mod jump;
@@ -24,7 +25,7 @@ mod utility;
 
 use std::cell::Cell;
 use std::collections::VecDeque;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use organza::{
@@ -147,6 +148,8 @@ pub struct Window {
     icons: Icons,
     inbox: Inbox,
     places: Vec<PlaceGroup>,
+    /// The disks that are being ejected.
+    leaving: Vec<PathBuf>,
     shelf: Shelf,
     views: FolderViews,
     tags: Tags,
@@ -430,6 +433,7 @@ impl Window {
             icons,
             inbox,
             places,
+            leaving: Vec::new(),
             shelf: Shelf::default(),
             tags: Tags::default(),
             view,
@@ -1068,6 +1072,11 @@ impl Window {
                 let menu = menus::place(&self.parts.kit, path);
                 self.open_menu(ui, at, menu, Takes::Own);
             }
+            Message::DiskMenu { path, at } => {
+                let menu = menus::disk(&self.parts.kit, path);
+                self.open_menu(ui, at, menu, Takes::Own);
+            }
+            Message::Eject(disk) => self.ask_to_eject(disk),
             Message::ToggleViewPanel => {
                 let button = self.parts.header.tools.view_anchor();
                 self.close_panel(ui);

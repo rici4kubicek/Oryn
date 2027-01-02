@@ -12,6 +12,8 @@ struct Fake {
     rooms: Mutex<Vec<(PathBuf, Option<Disk>)>>,
     slow: Mutex<Option<Receiver<()>>>,
     calls: Mutex<Vec<String>>,
+    ejectable: Mutex<Vec<Stick>>,
+    in_use: Mutex<bool>,
 }
 
 impl Drives for Fake {
@@ -28,6 +30,26 @@ impl Drives for Fake {
         }
         let rooms = self.rooms.lock().unwrap();
         rooms.iter().find(|(path, _)| path == drive)?.1
+    }
+
+    fn ejectable(&self) -> Vec<Stick> {
+        self.calls.lock().unwrap().push("ejectable".into());
+        self.ejectable.lock().unwrap().clone()
+    }
+
+    fn eject(&self, stick: &Stick) -> Parted {
+        let call = format!("eject {}", stick.path.display());
+        self.calls.lock().unwrap().push(call);
+        match *self.in_use.lock().unwrap() {
+            true => Parted {
+                gone: Vec::new(),
+                done: Err("It is in use".into()),
+            },
+            false => Parted {
+                gone: stick.parts.clone(),
+                done: Ok(()),
+            },
+        }
     }
 }
 
@@ -100,6 +122,14 @@ impl Bench {
         Some(match self.answers.recv_timeout(wait).ok()? {
             Answer::Drives(drives) => self.board.listed(&self.outbox, drives),
             Answer::Room(path, room) => self.board.measured(&path, room),
+            Answer::Ejectable(drives) => {
+                self.board.can_eject(&drives);
+                return self.take(wait);
+            }
+            Answer::Ejected(_, stick, parted) => {
+                self.board.ejected(&stick, &parted.gone);
+                true
+            }
             _ => unreachable!(),
         })
     }
@@ -119,6 +149,7 @@ impl Bench {
 
     fn calls(&self) -> Vec<String> {
         let mut calls = std::mem::take(&mut *self.fake.calls.lock().unwrap());
+        calls.retain(|call| call != "ejectable");
         calls.sort();
         calls
     }
@@ -222,4 +253,94 @@ fn without_a_source_nothing_is_asked() {
     assert_eq!(bench.look(), None);
     assert_eq!(bench.take(MOMENT), None);
     assert_eq!(bench.known(), [("system", None)]);
+}
+
+fn stick(name: &str, parts: &[&str], id: &str) -> Stick {
+    Stick {
+        path: drive(name).1,
+        parts: parts.iter().map(|part| drive(part).1).collect(),
+        id: id.into(),
+    }
+}
+
+impl Bench {
+    /// Takes answers until the board has this stick for its drive, or none.
+    fn until(&mut self, name: &str, right: Option<&Stick>) {
+        let end = Instant::now() + MANY;
+        let has = |bench: &Bench| bench.board.to_eject(&drive(name).1).map(|(_, stick)| stick);
+        while has(self).as_ref() != right {
+            assert!(Instant::now() < end, "{name}: {:?}", has(self));
+            self.take(MOMENT);
+        }
+    }
+
+    fn eject(&mut self, name: &str) {
+        let (name, stick) = self.board.to_eject(&drive(name).1).expect("it can be");
+        self.board.eject(&self.outbox, name, stick);
+    }
+
+    fn parted(&mut self) {
+        while self.board.leaving(|_| true).is_some() {
+            assert!(self.take(MANY).is_some(), "no answer");
+        }
+    }
+
+    fn ejects(&self) -> Vec<Ejects> {
+        let drives = self.board.known.iter();
+        drives.map(|drive| self.board.ejects(drive)).collect()
+    }
+}
+
+#[test]
+fn a_drive_is_ejected_once_with_all_its_parts_and_only_if_it_can_be() {
+    let mut bench = Bench::new(&["inner", "usb", "other"]);
+    let both = ["usb", "other"];
+    let (usb, other) = (stick("usb", &both, "1"), stick("other", &both, "2"));
+    *bench.fake.ejectable.lock().unwrap() = vec![usb.clone(), other];
+    *bench.fake.in_use.lock().unwrap() = true;
+    assert_eq!(bench.look(), None);
+    bench.until("usb", Some(&usb));
+    bench.settle(&[]);
+    assert_eq!(bench.ejects(), [Ejects::Never, Ejects::Can, Ejects::Can]);
+
+    bench.eject("usb");
+    let now = [Ejects::Never, Ejects::Now, Ejects::Now];
+    assert_eq!(bench.ejects(), now);
+    assert!(bench.board.to_eject(&drive("other").1).is_none());
+    bench.board.can_eject(&[]);
+    bench.board.listed(&bench.outbox, both.map(drive).to_vec());
+    assert_eq!(bench.ejects(), now[1..], "a new list changes nothing");
+    bench.parted();
+    bench.look();
+    bench.until("usb", Some(&usb));
+
+    *bench.fake.in_use.lock().unwrap() = false;
+    bench.have(&["inner"]);
+    bench.eject("usb");
+    bench.parted();
+    let calls = bench.calls();
+    let ejected = calls.iter().filter(|call| call.starts_with("eject"));
+    assert_eq!(ejected.count(), 2);
+    let gone = |bench: &Bench| bench.known().iter().all(|(name, _)| !both.contains(name));
+    assert!(gone(&bench), "{:?}", bench.known());
+    // It does not wait for the time of the next look.
+    bench.look();
+    bench.settle(&[]);
+    assert!(bench.calls().contains(&"list".into()));
+}
+
+#[test]
+fn another_disk_in_the_same_place_is_asked_for_after_an_eject() {
+    let mut bench = Bench::new(&["usb"]);
+    let (old, new) = (stick("usb", &["usb"], "1"), stick("usb", &["usb"], "2"));
+    *bench.fake.ejectable.lock().unwrap() = vec![old.clone()];
+    *bench.fake.in_use.lock().unwrap() = true;
+    bench.look();
+    bench.until("usb", Some(&old));
+    bench.settle(&[]);
+    *bench.fake.ejectable.lock().unwrap() = vec![new.clone()];
+    bench.eject("usb");
+    bench.parted();
+    bench.look();
+    bench.until("usb", Some(&new));
 }

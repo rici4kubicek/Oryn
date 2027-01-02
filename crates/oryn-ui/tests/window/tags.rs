@@ -7,8 +7,8 @@ use organza::style::Display;
 use organza::{AccessValue, Color, Event, KeyModifiers, PointerButton, Rect, Role, point, rgb};
 use organza_files::SortKey;
 use oryn_ui::{
-    Crumb, FileView, Folder, Hit, Location, Mode, OtherPane, Outcome, Place, PlaceGroup, PlaceKind,
-    Protocol, Selected, Server, SidebarPlace, Tag, Tags, Work,
+    Crumb, Ejects, FileView, Folder, Hit, Location, Mode, OtherPane, Outcome, Place, PlaceGroup,
+    PlaceKind, Protocol, Selected, Server, SidebarPlace, Tag, Tags, Work,
 };
 
 use crate::search::{begin, bring, end, hit, tabs};
@@ -456,6 +456,7 @@ fn the_menu_of_a_tag_in_the_sidebar_changes_only_that_one() {
         note: String::new(),
         room: None,
         pinned: false,
+        ejects: Ejects::Never,
     };
     let group = PlaceGroup {
         title: "Tags".into(),
@@ -768,6 +769,7 @@ fn a_click_on_a_tag_in_the_sidebar_lists_its_files() {
         note: String::new(),
         room: None,
         pinned: false,
+        ejects: Ejects::Never,
     };
     let group = PlaceGroup {
         title: "Tags".into(),

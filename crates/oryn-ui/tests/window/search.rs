@@ -675,6 +675,7 @@ pub fn is_harmless(work: &Work) -> bool {
         | Work::Rewrite(_)
         | Work::KeepSums { .. }
         | Work::Delete(_)
+        | Work::Eject(_)
         | Work::Permit { .. }
         | Work::Tag { .. }
         | Work::Undo(_)

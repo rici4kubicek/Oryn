@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 - Insert marks a file and goes to the next one on Windows and Linux, as Space does.
+- Eject for USB sticks, disk images and, on a Mac, external hard disks is back: with a right click on the disk in the sidebar, or as a command for the disk of the open folder. Oryn lets go of the disk first, and tabs on it go to your home folder. Nothing is forced. If a program still uses the disk, Oryn says so, and on a Mac which program it is. (#514)
 
 ### Changed
 - A tab is as wide as its name now, and never wider than before. A short name no longer leaves a long empty tab.

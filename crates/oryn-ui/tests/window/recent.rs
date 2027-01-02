@@ -1,5 +1,7 @@
 use organza::{AccessValue, Role};
-use oryn_ui::{Finding, Job, Location, Mode, PlaceGroup, PlaceKind, SidebarPlace, Used, Work};
+use oryn_ui::{
+    Ejects, Finding, Job, Location, Mode, PlaceGroup, PlaceKind, SidebarPlace, Used, Work,
+};
 
 use crate::search::{begin, works};
 use crate::stage::Stage;
@@ -135,6 +137,7 @@ fn its_place_is_not_marked_while_results_are_in_front() {
         note: String::new(),
         room: None,
         pinned: false,
+        ejects: Ejects::Never,
     };
     let group = PlaceGroup {
         title: String::new(),

@@ -38,6 +38,16 @@ pub enum PlaceKind {
     Shelf,
     Trash,
 }
+/// Whether a disk can be taken out.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Ejects {
+    #[default]
+    Never,
+    Can,
+    /// It is being ejected.
+    Now,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SidebarPlace {
     pub kind: PlaceKind,
@@ -46,11 +56,13 @@ pub struct SidebarPlace {
     pub note: String,
     pub room: Option<Disk>,
     pub pinned: bool,
+    pub ejects: Ejects,
 }
 
 impl SidebarPlace {
     fn has_menu(&self) -> bool {
-        self.pinned || matches!(self.kind, PlaceKind::Search | PlaceKind::Tag(_))
+        let pinned = self.pinned || matches!(self.kind, PlaceKind::Search | PlaceKind::Tag(_));
+        pinned || self.ejects == Ejects::Can
     }
 }
 
@@ -145,6 +157,7 @@ struct Meter {
     block: Slot,
     bar: Slot,
     words: Slot,
+    ejecting: bool,
 }
 
 impl Meter {
@@ -179,7 +192,8 @@ impl Meter {
     }
 
     fn show(&self, ui: &mut Ui, kit: &Kit, room: Option<Disk>) {
-        show(ui, at(&self.block), Display::Flex, room.is_some());
+        let shown = room.is_some() || self.ejecting;
+        show(ui, at(&self.block), Display::Flex, shown);
         let words = room.map(|room| {
             tr!(
                 "{free} free of {total}",
@@ -190,6 +204,10 @@ impl Meter {
                 total = format::size(room.total),
             )
         });
+        let words = match self.ejecting {
+            true => Some(tr!("Ejecting…").into()),
+            false => words,
+        };
         ui.set_text(at(&self.words), words.as_deref().unwrap_or_default());
         ui.set_access(at(&self.row), |a| a.help = words);
         let used = room.map_or(0., Disk::used);
@@ -366,7 +384,10 @@ impl Sidebar {
             let icon = place.kind.icon(kit);
             let item = match place.kind {
                 PlaceKind::Disk => {
-                    let meter = Meter::default();
+                    let meter = Meter {
+                        ejecting: place.ejects == Ejects::Now,
+                        ..Meter::default()
+                    };
                     let item = disk(kit, icon, label, &meter, visit);
                     self.meters.push((meter, place.room));
                     item
@@ -443,7 +464,10 @@ fn menu_of(place: &SidebarPlace, at: Point) -> Message {
         return Message::Saved(SavedAct::Menu { name, at });
     }
     let path = place.path.clone();
-    Message::PlaceMenu { path, at }
+    match place.kind {
+        PlaceKind::Disk => Message::DiskMenu { path, at },
+        _ => Message::PlaceMenu { path, at },
+    }
 }
 
 fn name(kit: &Kit) -> El {

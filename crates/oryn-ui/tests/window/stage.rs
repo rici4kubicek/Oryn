@@ -11,7 +11,7 @@ use organza::{
 };
 use organza_files::{Entry, ListingBuilder};
 use oryn_ui::{
-    Crumb, FileView, Folder, ListRequest, Mode, Place, PlaceGroup, PlaceKind, Settings,
+    Crumb, Ejects, FileView, Folder, ListRequest, Mode, Place, PlaceGroup, PlaceKind, Settings,
     SidebarPlace, TitleBar, View, Window, Work,
 };
 
@@ -137,6 +137,7 @@ impl Stage {
             note: String::new(),
             room: None,
             pinned: false,
+            ejects: Ejects::Never,
         };
         let work = SidebarPlace {
             kind: PlaceKind::Folder,

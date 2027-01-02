@@ -29,7 +29,7 @@ use organza_files::trash;
 const HANDS: usize = 64;
 const ROWS: usize = 100;
 const PARTING: Duration = Duration::from_secs(3);
-const BROKEN: &str = later!("It was not finished, as something in Oryn went wrong");
+pub const BROKEN: &str = later!("It was not finished, as something in Oryn went wrong");
 const UNFINISHED: &str = later!("The last thing is still being done. Stop ends it");
 
 type Tell = dyn Fn(News) + Send + Sync;
@@ -90,6 +90,29 @@ impl Worker {
 
     pub fn is_busy(&self) -> bool {
         self.crew.queue.is_busy()
+    }
+
+    /// What is being done in one of the folders, or waits for its turn, in words. False
+    /// beside a work that does not know yet where it will be done.
+    pub fn works_in(&self, folders: &[PathBuf]) -> Option<(String, bool)> {
+        let (job, known) = self.crew.queue.works_in(folders)?;
+        let works = locked(&self.crew.board.works);
+        works
+            .names
+            .get(&job)
+            .map(|(words, _)| (words.clone(), known))
+    }
+
+    /// As [`Task::touches`], and it knows what an undo would do now.
+    pub fn touches(&self, task: &Task, folders: &[PathBuf]) -> bool {
+        let way = match task {
+            Task::Undo(_) => Way::Undo,
+            Task::Redo(_) => Way::Redo,
+            task => return task.touches(folders),
+        };
+        let history = locked(&self.crew.past);
+        let last = history.last(way);
+        last.is_some_and(|past| Reach::back(&past.steps).touches(folders))
     }
 
     pub fn settle(&self, choices: Option<Vec<Choice>>) {
