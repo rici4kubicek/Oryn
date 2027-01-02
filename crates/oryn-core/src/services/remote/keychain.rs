@@ -140,6 +140,28 @@ impl Keychain {
         )
     }
 
+    /// Takes the password that an old Oryn wrote for the server out of its file, if another one,
+    /// `password`, has led in since. The same one stays there until [`Keychain::take_over`] has moved
+    /// it. What fails is tried again after the next login. The keychain itself is not asked.
+    pub fn clear_outdated(&self, server: &RemoteProfile, password: &str) {
+        let account = account(server);
+        let cleared = old_secrets().and_then(|old| {
+            let is_outdated = |old: &RemoteProfile| {
+                let text = old.password.as_deref().unwrap_or_default();
+                !text.is_empty() && text != password && self::account(old) == account
+            };
+            old.into_iter().filter(is_outdated).try_for_each(|mut old| {
+                old.password.zeroize();
+                old.password = None;
+                profile::save_profile(old).map(drop)
+            })
+        });
+        // The error may quote the file.
+        if cleared.is_err() {
+            tracing::warn!("an outdated password of an old Oryn may still be in its file");
+        }
+    }
+
     /// Moves the passwords and passphrases that Oryn up to 0.0.22 wrote as plain text into the
     /// keychain. One is taken out of the file only when it can be read from the keychain.
     pub fn take_over(&self) -> Result<(), String> {

@@ -1382,6 +1382,7 @@ mod ssh {
     fn alone() {
         assert!(std::env::var_os(ALONE).is_some(), "not with the real agent");
         old_passwords_move_at_the_start();
+        a_password_that_leads_in_takes_another_one_out_of_the_old_file();
         let root = tempfile::tempdir().unwrap();
         let dir = std::fs::canonicalize(root.path()).unwrap();
         let Some((sshd, profile)) = start_sshd(&dir) else {
@@ -1628,6 +1629,88 @@ mod ssh {
             text.contains("box.example") && !text.contains("hunter2")
         });
         assert!(items(&store)[0].1.contains("hunter2"));
+    }
+
+    fn a_password_that_leads_in_takes_another_one_out_of_the_old_file() {
+        let data = PathBuf::from(std::env::var_os("ORYN_DATA_DIR").unwrap());
+        let file = data.join("remote_profiles.json");
+        let in_file = || std::fs::read_to_string(&file).unwrap();
+        let (server, _) = scripted_ftp(right_or_530, |_| Some(String::new()));
+        let old = |password: &str| {
+            format!(
+                r#"[{{"id": "1", "name": "box", "protocol": "Ftp", "host": "127.0.0.1",
+                "port": {}, "username": "me", "auth_type": "Password", "password": "{password}",
+                "key_path": "/a/key", "passphrase": "sesame"}}]"#,
+                server.port
+            )
+        };
+        let has_gone = || {
+            let text = in_file();
+            text.contains("sesame") && !text.contains("hunter2") && !text.contains("\"password\"")
+        };
+        let start = |keychain| Servers::new("/no/such/folder".into(), keychain);
+        let visit = |servers: &Servers, reply| {
+            let (server, path) = (server.clone(), "/".into());
+            let call = Call {
+                server,
+                path,
+                reply,
+            };
+            servers.visit(&call, &AtomicBool::new(false))
+        };
+        let log_in_again = |servers: &Servers| {
+            drop(servers.known().get_mut(&server).unwrap().idle.take());
+            assert!(visit(servers, None).is_ok());
+        };
+
+        for reply in [remembered("right"), password("right")] {
+            let store = mock::Store::new().unwrap();
+            for keychain in [Keychain::of_test(store), Keychain::of_system()] {
+                std::fs::write(&file, old("hunter2")).unwrap();
+                let servers = start(keychain);
+                let _ = hurdle(visit(&servers, None));
+                assert_eq!(hurdle(visit(&servers, password("oops"))), {
+                    let keep = servers.known()[&server].kept.clone().unwrap().err();
+                    asks_with(true, keep.map_or(Keep::Offered, Keep::Cannot))
+                });
+                assert_eq!(in_file(), old("hunter2"), "none has led in");
+                assert!(visit(&servers, reply.clone()).is_ok());
+                assert!(has_gone(), "{}", in_file());
+            }
+        }
+
+        // The one in the keychain has led in.
+        std::fs::write(&file, old("hunter2")).unwrap();
+        let store = mock::Store::new().unwrap();
+        let servers = start(with_password(&store, &server, "right"));
+        assert_eq!(hurdle(visit(&servers, None)), asks_with(false, Keep::Has));
+        assert_eq!(in_file(), old("hunter2"));
+        assert!(visit(&servers, yes()).is_ok());
+        assert!(has_gone());
+
+        // The same one waits for its move, as the keychain does not have it.
+        std::fs::write(&file, old("right")).unwrap();
+        let servers = start(Keychain::of_system());
+        assert!(visit(&servers, remembered("right")).is_ok());
+        assert_eq!(in_file(), old("right"));
+
+        // A damaged file stays, and the next login tries again.
+        std::fs::write(&file, "[{ hunter2").unwrap();
+        log_in_again(&servers);
+        assert_eq!(in_file(), "[{ hunter2");
+        std::fs::write(&file, old("hunter2")).unwrap();
+        log_in_again(&servers);
+        assert!(has_gone());
+
+        // The folder opens while the keychain is busy, and the next one sees to the file.
+        std::fs::write(&file, old("hunter2")).unwrap();
+        let busy = servers.keychain(&AtomicBool::new(false)).ok().unwrap();
+        log_in_again(&servers);
+        assert_eq!(in_file(), old("hunter2"));
+        drop(busy);
+        assert!(visit(&servers, None).is_ok());
+        assert!(has_gone());
+        std::fs::remove_file(&file).unwrap();
     }
 
     fn free_port() -> u16 {

@@ -97,6 +97,8 @@ struct Known {
     unsaved: Secrets,
     /// Why that did not go there, until a folder opens that says it.
     trouble: Option<String>,
+    /// The password that led in last, until another one is taken out of the file of an old Oryn.
+    right: Option<String>,
 }
 
 /// What the user has said.
@@ -142,6 +144,7 @@ impl Servers {
             None => self.session(&call.server, stop)?,
         };
         self.remember(&call.server, stop);
+        self.clear_outdated(&call.server);
         let folder = loop {
             if stop.load(Ordering::Relaxed) {
                 self.keep(&call.server, session, forgotten);
@@ -307,6 +310,21 @@ impl Servers {
         }
     }
 
+    /// Takes an older password than the one that has led in out of the file of an old Oryn. The lock
+    /// of the keychain keeps the move of that file away. Nobody waits for it here: the next folder
+    /// tries again.
+    fn clear_outdated(&self, server: &Server) {
+        let keychain = match self.keychain.try_lock() {
+            Ok(keychain) => keychain,
+            Err(TryLockError::Poisoned(keychain)) => keychain.into_inner(),
+            Err(TryLockError::WouldBlock) => return,
+        };
+        let right = (self.known().get_mut(server)).and_then(|known| known.right.take());
+        if let Some(right) = right {
+            keychain.clear_outdated(&profile(server, &Said::default()), &right);
+        }
+    }
+
     /// Forgets what the user said about the server, here and in the keychain.
     fn forget(&self, server: &Server) -> Left {
         let keychain = self.keychain.lock();
@@ -318,6 +336,7 @@ impl Servers {
             };
             known.unsaved = Secrets::default();
             known.trouble = None;
+            known.right = None;
             known.recalled = Secrets::default();
             known.kept = None;
             (known.hesitates, known.failed, known.outdated) = (false, false, false);
@@ -503,6 +522,11 @@ impl Known {
             (self.hesitates, self.failed) = (false, false);
         }
         self.outdated = self.failed && tried.password.is_some();
+        // With an empty one the keys were tried.
+        let right = tried.password.as_ref().filter(|text| !text.is_empty());
+        if right.is_some() {
+            self.right = right.cloned();
+        }
         self.said.proven |= self.said.password == tried.password;
         let new = self.said.led_in(tried);
         self.unsaved.add(&new);

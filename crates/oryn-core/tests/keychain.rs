@@ -210,6 +210,35 @@ fn passwords_are_bound_to_their_server_and_leave_the_old_file_only_for_the_keych
     let newer = keychain.read(&b).unwrap();
     assert_eq!(newer.password.as_deref(), Some("newer"));
 
+    // A password that has led in takes another one out, and nothing else.
+    let mut with_both = old("both", "c", "old");
+    with_both["key_path"] = json!("/keys/id_rsa");
+    with_both["passphrase"] = json!("sesame");
+    let mut elsewhere = [
+        old("d", "d", "old"),
+        old("e", "c", "old"),
+        old("f", "c", "old"),
+    ];
+    elsewhere[1]["port"] = json!(2222);
+    elsewhere[2]["protocol"] = json!("Ftps");
+    let [d, e, f] = elsewhere;
+    let before = written(&file);
+    let listed = json!([d, with_both, e, f, old("same", "c", "right"), all[3]]);
+    std::fs::write(&file, serde_json::to_vec(&listed).unwrap()).unwrap();
+    let c = server("c", Protocol::Sftp, 22);
+    Keychain::of_system().clear_outdated(&c, "right");
+    let mut rest = listed.clone();
+    rest[1].as_object_mut().unwrap().remove("password");
+    assert_eq!(written(&file), rest);
+    // Nothing is written when nothing has to go.
+    let bytes = std::fs::read(&file).unwrap();
+    let compact = serde_json::to_vec(&rest).unwrap();
+    std::fs::write(&file, &compact).unwrap();
+    assert_ne!(bytes, compact);
+    Keychain::of_system().clear_outdated(&c, "right");
+    assert_eq!(std::fs::read(&file).unwrap(), compact);
+    std::fs::write(&file, serde_json::to_vec(&before).unwrap()).unwrap();
+
     // To forget a server takes the old password out too, even one that could not move.
     let (why, in_file) = Keychain::of_system().forget(&b);
     assert_eq!(in_file, None);
@@ -225,5 +254,6 @@ fn passwords_are_bound_to_their_server_and_leave_the_old_file_only_for_the_keych
     assert!(keychain.take_over().is_err());
     let (left, in_file) = keychain.forget(&b);
     assert!(left.is_none() && in_file.is_some());
+    keychain.clear_outdated(&b, "right");
     assert_eq!(std::fs::read(&file).unwrap(), b"[{ not whole");
 }
