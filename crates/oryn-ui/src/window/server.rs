@@ -174,9 +174,8 @@ impl Window {
             self.hear(ui);
             self.take_listing(ui, ticket, Err(why.into()));
         }
-        let last = self.jobs.remembers.as_ref();
-        let remembers =
-            last.is_some_and(|(asked, key)| *asked == ticket && key.as_deref() == question.key());
+        let last = self.jobs.remembers.remove(&ticket);
+        let remembers = last.is_some_and(|key| key.as_deref() == question.key());
         let kit = &self.parts.kit;
         let dialog = ServerDialog::open(ui, kit, ticket, &server, question, remembers);
         self.jobs.dialog = Some(Dialog::Server(dialog));

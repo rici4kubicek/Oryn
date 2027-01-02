@@ -246,14 +246,7 @@ impl ServerDialog {
             wrong => format!("{wrong}. {head} {server}"),
         };
         let node = dialog::open(ui, kit, &label, (500., None), content, &bar);
-        // One that is from the keychain the user has not ticked now.
-        let typed = match &question {
-            Question::Password { wrong, keep } | Question::Passphrase { wrong, keep, .. } => {
-                *wrong && matches!(keep, Keep::Offered | Keep::Has)
-            }
-            Question::NewKey { .. } | Question::BadKey(_) => false,
-        };
-        let dialog = ServerDialog {
+        let mut dialog = ServerDialog {
             node,
             ticket,
             kit: kit.clone(),
@@ -261,10 +254,11 @@ impl ServerDialog {
             plain,
             field: slot,
             tick,
-            remember: remembers && typed,
+            remember: false,
             wrong,
             bar,
         };
+        dialog.remember = remembers && dialog.can_remember() && !wrong.is_empty();
         dialog.show(ui);
         match &dialog.question {
             Question::NewKey { .. }
@@ -359,11 +353,11 @@ impl ServerDialog {
         }
     }
 
-    /// The listing, and the key file if it is about one, when the user wants the answer
-    /// remembered.
-    pub fn remembers(&self) -> Option<(u32, Option<PathBuf>)> {
-        let key = self.question.key().map(Path::to_path_buf);
-        self.remember.then_some((self.ticket, key))
+    /// Whether the user typed something that is to be remembered. It has the key file if it is a
+    /// passphrase.
+    pub fn remembers(&self, ui: &Ui) -> Option<Option<PathBuf>> {
+        let remembers = self.remember && !self.is_empty(ui);
+        remembers.then(|| self.question.key().map(Path::to_path_buf))
     }
 
     /// Whether it only says something.

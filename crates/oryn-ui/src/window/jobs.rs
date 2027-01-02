@@ -1,5 +1,5 @@
 use std::borrow::Cow;
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::path::PathBuf;
 
 use organza::{NodeId, Ui};
@@ -70,9 +70,9 @@ pub(super) struct Jobs {
     pub questions: VecDeque<Asked>,
     /// The listings that go on with an answer of the user about a server.
     pub trying: Vec<(u32, Server)>,
-    /// The listing whose last answer the user wanted remembered, and the key file if it was a
-    /// passphrase.
-    pub remembers: Option<(u32, Option<PathBuf>)>,
+    /// The listings whose last answer the user wanted remembered, each with the key file if it
+    /// was a passphrase.
+    pub remembers: HashMap<u32, Option<PathBuf>>,
     /// Whether they wait because the user types.
     pub typing: Typing,
     quit: Option<NodeId>,
@@ -976,9 +976,14 @@ impl Window {
             }
             Some(Dialog::Server(dialog)) => {
                 let (ticket, reply) = (dialog.ticket, dialog.reply(ui));
-                self.jobs.remembers = dialog.remembers();
+                let remembers = dialog.remembers(ui);
                 match reply {
-                    Some(reply) => self.reply(ticket, reply),
+                    Some(reply) => {
+                        self.jobs
+                            .remembers
+                            .extend(remembers.map(|key| (ticket, key)));
+                        self.reply(ticket, reply);
+                    }
                     // There is nothing to say to a warning, so its button gives up.
                     None if dialog.is_warning() => return self.cancel(ui),
                     None => return,

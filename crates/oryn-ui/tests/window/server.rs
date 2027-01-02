@@ -737,6 +737,47 @@ fn a_password_is_remembered_only_with_the_tick() {
 }
 
 #[test]
+fn the_tick_stays_when_the_refused_password_is_typed_again() {
+    let refused = || Question::Password {
+        wrong: true,
+        keep: Keep::Refused,
+    };
+    let mut stage = Stage::new(Mode::List);
+    let ticket = ask(&mut stage, "sftp", refused());
+    assert!(!ticked(&stage), "nobody has ticked it");
+    stage.type_text("hunter2");
+    turn_tick(&mut stage);
+    stage.click("Log in");
+    call(&mut stage);
+    let window = &mut stage.window;
+    window.ask_about_server(&mut stage.ui, ticket, refused());
+    stage.settle();
+    assert!(ticked(&stage));
+}
+
+#[test]
+fn an_answer_for_another_server_leaves_the_tick() {
+    let mut stage = Stage::new(Mode::List);
+    let first = ask(&mut stage, "sftp", asks(false));
+    stage.type_text("hunter2");
+    turn_tick(&mut stage);
+    stage.click("Log in");
+    call(&mut stage);
+    stage.key_with("t", COMMAND);
+    ask(&mut stage, "ftps", asks(false));
+    stage.type_text("hunter2");
+    stage.click("Log in");
+    call(&mut stage);
+    let window = &mut stage.window;
+    window.ask_about_server(&mut stage.ui, first, asks(true));
+    stage.settle();
+    assert!(!has_dialog(&stage));
+    stage.key_with("w", COMMAND);
+    let named = "Wrong password. Password for me sftp://me@box";
+    assert!(stage.node(Role::Dialog, named).is_some() && ticked(&stage));
+}
+
+#[test]
 fn the_tick_is_for_the_same_secret_only() {
     let passphrase = |key: &str| Question::Passphrase {
         key: key.into(),
