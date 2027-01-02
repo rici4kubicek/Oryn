@@ -1054,7 +1054,42 @@ fn an_older_password_is_not_offered_after_a_newer_one_was_saved() {
     let tried = known.said.clone();
     known.drop_failed(&asks_password(true), &tried);
     let asked = known.use_kept(&tried, true, None, true);
+    assert_eq!(asked, Some(Keep::Refused));
+    let asked = known.use_kept(&Said::default(), false, None, true);
     assert_eq!(asked, Some(Keep::Offered));
+}
+
+#[test]
+fn a_password_that_was_saved_and_is_refused_later_goes_when_another_one_leads_in() {
+    let right = Arc::new(Mutex::new("first"));
+    let now = right.clone();
+    let pass = move |password: &str| match password == *now.lock().unwrap() {
+        true => "230 in".into(),
+        false => "530 no".into(),
+    };
+    let (server, heard) = scripted_ftp(pass, |_| Some(String::new()));
+    let store = mock::Store::new().unwrap();
+    let servers = Servers::new("/no/such/folder".into(), Keychain::of_test(store.clone()));
+    let visit = |reply| {
+        let (server, path) = (server.clone(), "/".into());
+        let call = Call {
+            server,
+            path,
+            reply,
+        };
+        servers.visit(&call, &AtomicBool::new(false))
+    };
+    assert_eq!(hurdle(visit(None)), asks_password(false));
+    assert!(visit(remembered("first")).is_ok());
+    assert!(items(&store)[0].1.contains("first"));
+
+    *right.lock().unwrap() = "second";
+    drop(servers.known().get_mut(&server).unwrap().idle.take());
+    assert_eq!(hurdle(visit(None)), asks_with(true, Keep::Refused));
+    assert_eq!(items(&store).len(), 1, "none has led in yet");
+    assert!(visit(password("second")).is_ok());
+    assert_eq!(items(&store), []);
+    assert_eq!(count(&heard, "PASS first"), 2);
 }
 
 #[test]

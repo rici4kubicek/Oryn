@@ -284,9 +284,11 @@ impl Servers {
             && let Some(known) = self.known().get_mut(server)
         {
             // The one in the keychain is in use now, or there is none.
-            known.recalled.password = None;
+            known.recalled.password.clone_from(&new.password);
             known.failed = false;
-            known.put_back();
+            if let Some(Ok(kept)) = &mut known.kept {
+                kept.password = None;
+            }
         }
         // Nobody asked for the old one to go, so nobody need know that it did not.
         saved.err().filter(|_| !new.is_empty())
