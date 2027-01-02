@@ -7,7 +7,7 @@ These are the keys that Oryn starts with. Keyboard shortcuts in Settings changes
 | Arrows, Page Up, Page Down, Home, End | the same | Move to another file; with Shift, select up to it |
 | Left, Right in columns | the same | Go to the column before, or into the selected folder or archive |
 | Ctrl+A, Esc | Cmd+A, Esc | Select all, select nothing |
-| Space, Shift+Space | Space, Shift+Space | Mark the file and go to the next one. The arrows then move without changing what is marked, until Esc |
+| Space, Shift+Space, Insert | Space, Shift+Space | Mark the file and go to the next one. The arrows then move without changing what is marked, until Esc |
 | Alt+S, Alt+D | Cmd+Option+S, Cmd+Option+Shift+S | Select or deselect by a pattern such as `*.png` |
 | Alt+E | Cmd+Option+E | Select all files with the extension of the current one |
 | Alt+I | Cmd+Option+I | Invert the selection |

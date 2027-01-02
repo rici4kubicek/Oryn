@@ -381,7 +381,10 @@ pub(crate) const COMMANDS: &[Command] = &[
         "ToggleMark",
         later!("Mark the file and go to the next"),
         Glyph::Check,
-        &["space", "shift-space"],
+        by_system(
+            &["space", "shift-space"],
+            &["space", "shift-space", "insert"],
+        ),
         || Message::MarkFile,
     ),
     command(
