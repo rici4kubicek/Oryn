@@ -1192,6 +1192,35 @@ fn a_keychain_that_is_locked_when_a_password_is_saved_says_so() {
 }
 
 #[test]
+fn a_password_that_was_not_saved_is_told_with_the_next_folder_that_opens() {
+    // One is a file, and the server hangs up at the other.
+    let list = |path: &str| match path {
+        "/" => Some("-rw-r--r-- 1 a b 5 Nov 22 2025 file\r\n".into()),
+        "/hang" => None,
+        _ => Some(String::new()),
+    };
+    for bad in ["/file", "/hang"] {
+        let (server, _) = scripted_ftp(right_or_530, list);
+        let store = mock::Store::new().unwrap();
+        let (visit, _) = servers("/no/such/folder".into(), Keychain::of_test(store.clone()));
+        assert_eq!(
+            hurdle(call(&visit, &server, "/", None)),
+            asks_password(false)
+        );
+        lock_up(&store);
+        let Hurdle::Failed(_) = hurdle(call(&visit, &server, bad, remembered("right"))) else {
+            panic!("{bad} asks");
+        };
+        assert_eq!(items(&store), []);
+        let folder = call(&visit, &server, "/", None);
+        let folder = folder.unwrap_or_else(|why| panic!("{why:?}"));
+        assert_eq!(folder.trouble.as_deref(), Some(REASON));
+        let folder = call(&visit, &server, "/", None);
+        assert!(folder.is_ok_and(|folder| folder.trouble.is_none()));
+    }
+}
+
+#[test]
 fn nobody_waits_for_a_keychain_that_asks_the_user() {
     let (server, heard) = scripted_ftp(right_or_530, |_| Some(String::new()));
     let keychain = Keychain::of_test(mock::Store::new().unwrap());

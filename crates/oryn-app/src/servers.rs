@@ -95,6 +95,8 @@ struct Known {
     looks: u32,
     /// What led in and goes into the keychain.
     unsaved: Secrets,
+    /// Why that did not go there, until a folder opens that says it.
+    trouble: Option<String>,
 }
 
 /// What the user has said.
@@ -139,7 +141,7 @@ impl Servers {
             Some(idle) => idle,
             None => self.session(&call.server, stop)?,
         };
-        let trouble = self.remember(&call.server, stop);
+        self.remember(&call.server, stop);
         let folder = loop {
             if stop.load(Ordering::Relaxed) {
                 self.keep(&call.server, session, forgotten);
@@ -165,7 +167,11 @@ impl Servers {
         }
         self.keep(&call.server, session, forgotten);
         match folder {
-            Ok(folder) => Ok(FarFolder { trouble, ..folder }),
+            Ok(folder) => {
+                let mut all = self.known();
+                let trouble = all.get_mut(&call.server).and_then(|it| it.trouble.take());
+                Ok(FarFolder { trouble, ..folder })
+            }
             Err(error) => Err(Hurdle::Failed(plain_error(&words(&error)))),
         }
     }
@@ -254,19 +260,23 @@ impl Servers {
         }
     }
 
-    /// Puts into the keychain what has led in and is to be remembered, or says why it cannot. A
+    /// Puts into the keychain what has led in and is to be remembered, or keeps why it cannot. A
     /// password there that did not lead in goes as soon as another one has. When that fails, it is
     /// tried again after the next login.
-    fn remember(&self, server: &Server, stop: &AtomicBool) -> Option<String> {
+    fn remember(&self, server: &Server, stop: &AtomicBool) {
         let waits = |known: &Known| !known.unsaved.is_empty() || known.outdated;
         if !self.known().get(server).is_some_and(waits) {
-            return None;
+            return;
         }
         // It waits for the next folder when the user gives up.
-        let keychain = self.keychain(stop).ok()?;
+        let Ok(keychain) = self.keychain(stop) else {
+            return;
+        };
         let (new, old) = {
             let mut all = self.known();
-            let known = all.get_mut(server)?;
+            let Some(known) = all.get_mut(server) else {
+                return;
+            };
             let mut old = Secrets::default();
             if std::mem::take(&mut known.outdated) {
                 old.password.clone_from(&known.recalled.password);
@@ -274,15 +284,16 @@ impl Servers {
             (std::mem::take(&mut known.unsaved), old)
         };
         if new.is_empty() && old.is_empty() {
-            return None;
+            return;
         }
         let item = profile(server, &Said::default());
         let saved = keychain.replace(&item, old.password.as_deref(), &new);
         let has_gone = new.password.is_some() || old.password.is_some();
-        if saved.is_ok()
-            && has_gone
-            && let Some(known) = self.known().get_mut(server)
-        {
+        let mut all = self.known();
+        let Some(known) = all.get_mut(server) else {
+            return;
+        };
+        if saved.is_ok() && has_gone {
             // The one in the keychain is in use now, or there is none.
             known.recalled.password.clone_from(&new.password);
             known.failed = false;
@@ -291,7 +302,9 @@ impl Servers {
             }
         }
         // Nobody asked for the old one to go, so nobody need know that it did not.
-        saved.err().filter(|_| !new.is_empty())
+        if !new.is_empty() {
+            known.trouble = saved.err();
+        }
     }
 
     /// Forgets what the user said about the server, here and in the keychain.
@@ -304,6 +317,7 @@ impl Servers {
                 ..Said::default()
             };
             known.unsaved = Secrets::default();
+            known.trouble = None;
             known.recalled = Secrets::default();
             known.kept = None;
             (known.hesitates, known.failed, known.outdated) = (false, false, false);
