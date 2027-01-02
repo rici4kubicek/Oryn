@@ -1845,7 +1845,7 @@ impl App for Window {
             return false;
         };
         let plain = !(key.command || key.option || key.control);
-        let marks = matches!(&key.name[..], "space" | "insert");
+        let marks = key.name == "space" || message == Message::MarkFile;
         let types = plain && (key.name.chars().count() == 1 || marks);
         if types && ui.focused_input().is_some() {
             self.hear_letter(ui, key);
