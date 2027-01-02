@@ -8,6 +8,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- Insert marks a file and goes to the next one on Windows and Linux, as Space does.
+
 ### Changed
 - A tab is as wide as its name now, and never wider than before. A short name no longer leaves a long empty tab.
 

@@ -8,6 +8,12 @@ const KEYS: [&str; 4] = match cfg!(target_os = "macos") {
     false => ["alt-s", "alt-d", "alt-e", "alt-i"],
 };
 
+/// A Mac does not tell Insert from Help, so it has only Space.
+const MARK: &str = match cfg!(target_os = "macos") {
+    true => "space",
+    false => "insert",
+};
+
 fn stage(mode: Mode) -> Stage {
     let mut stage = Stage::new(mode);
     stage.change("/home", |all| {
@@ -45,6 +51,7 @@ fn files_that_are_not_side_by_side_are_marked_with_the_keys() {
         (Mode::List, "space"),
         (Mode::Grid, "space"),
         (Mode::Columns, "space"),
+        (Mode::List, MARK),
     ] {
         let mut stage = stage(mode);
         stage.click("a.PNG");
@@ -143,10 +150,12 @@ fn the_same_extension_selects_files_and_no_folders() {
 }
 
 #[test]
-fn a_space_in_the_search_is_a_space() {
+fn a_key_that_marks_is_for_the_search_while_it_has_the_keyboard() {
     let mut stage = stage(Mode::List);
     stage.click("b.txt");
     press(&mut stage, "cmd-f");
-    assert!(!stage.key_with("space", KeyModifiers::default()));
+    for key in ["space", MARK] {
+        assert!(!stage.key_with(key, KeyModifiers::default()));
+    }
     assert_eq!(stage.selected(), ["b.txt"]);
 }
