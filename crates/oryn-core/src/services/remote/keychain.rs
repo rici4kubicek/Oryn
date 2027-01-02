@@ -231,7 +231,29 @@ fn account(server: &RemoteProfile) -> String {
     if host.contains(':') {
         host = format!("[{host}]");
     }
-    format!("{scheme}://{}@{host}:{}", server.username, server.port)
+    let user = if cfg!(windows) {
+        without_case(&server.username)
+    } else {
+        server.username.clone()
+    };
+    format!("{scheme}://{user}@{host}:{}", server.port)
+}
+
+/// The user with every letter encoded that may have a capital or a small one beside it, except for
+/// `a` to `z`. Windows takes two names of items for the same when only their case differs, but
+/// `Me` and `me` can be two users.
+fn without_case(user: &str) -> String {
+    let mut name = String::new();
+    for c in user.chars() {
+        if c.is_ascii_uppercase() || !c.is_ascii() || c == '%' {
+            for byte in c.encode_utf8(&mut [0; 4]).bytes() {
+                name += &format!("%{byte:02X}");
+            }
+        } else {
+            name.push(c);
+        }
+    }
+    name
 }
 
 /// Why nothing is remembered. What the library says is not shown or logged, as some of its errors
@@ -275,5 +297,31 @@ fn whole(path: &str) -> PathBuf {
     match (path.strip_prefix("~/"), dirs::home_dir()) {
         (Some(below), Some(home)) => home.join(below),
         _ => Path::new(path).into(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn no_two_users_have_the_same_item_when_case_does_not_count() {
+        assert_eq!(without_case("me-2@work"), "me-2@work");
+        assert_eq!(without_case("Me"), "%4De");
+        let users = ["me", "Me", "ME", "%4De", "%4de", "é", "É"];
+        let named = |name: fn(&str) -> String| {
+            let names = users.iter().map(|user| name(user).to_lowercase());
+            names.collect::<std::collections::HashSet<_>>().len()
+        };
+        assert_eq!(named(without_case), users.len());
+        if cfg!(windows) {
+            let item = |user: &str| {
+                account(&RemoteProfile {
+                    username: user.into(),
+                    ..RemoteProfile::default()
+                })
+            };
+            assert_eq!(named(item), users.len());
+        }
     }
 }
